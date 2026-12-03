@@ -32,6 +32,13 @@ defmodule AshAcceptance.MixProject do
     [
       {:ash_journeys, github: "lukegalea/ash_journeys"},
       {:spark, "~> 2.7"},
+      # Optional. The evidence compiler's deterministic facts are ash_rules facts
+      # (in, out or unknown); with ash_rules present, `AshAcceptance.Rules`
+      # partitions them with ash_rules' own set evaluator.
+      {:ash_rules, github: "lukegalea/ash_rules", optional: true},
+      # Optional. The HTTP client of the model adapters (`AshAcceptance.Adapters.*`),
+      # compiled only when it is present. The package itself calls no model.
+      {:req, "~> 0.5", optional: true},
       # Tests declare A2UI surfaces, so the vocabulary checks read real manifests
       # (listed for :dev too, so the formatter can import its DSL).
       {:ash_a2ui, github: "lukegalea/ash_a2ui", only: [:dev, :test]},

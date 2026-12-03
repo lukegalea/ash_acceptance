@@ -108,6 +108,14 @@ defmodule AshAcceptance.Vocabulary do
     end
   end
 
+  @doc "The directory a Gettext `backend`'s catalogs are read from (see `msgids/1`)."
+  @spec catalog_dir(module()) :: {:ok, Path.t()} | {:error, String.t()}
+  def catalog_dir(backend) do
+    if Code.ensure_loaded?(backend) and function_exported?(backend, :__gettext__, 1),
+      do: priv_dir(backend),
+      else: {:error, "#{inspect(backend)} is not a Gettext backend"}
+  end
+
   # The backend's `priv` is relative to its project: the working directory, the
   # Mix project being built (a task may run elsewhere), or its application's
   # directory, as a release ships it.

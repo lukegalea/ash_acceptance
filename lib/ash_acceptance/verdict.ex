@@ -1,0 +1,208 @@
+defmodule AshAcceptance.Verdict do
+  @moduledoc """
+  A criterion's verdict, from its plan, its facts and its judged results.
+
+  | Verdict | When |
+  |---|---|
+  | `met` | every observation is admitted `in`, in every locale and stack it must hold in, and nothing contradicts it |
+  | `not_met` | any observation is admitted `out` (a deterministic `out`, an admitted judged `contradicts`), or the contradiction search found an admitted contradiction in any first-attempt run of the tree |
+  | `insufficient` | an observation is unknown, a judged result is insufficient, a locale or stack it needs has no first-attempt run, or the plan is partial |
+  | `review` | otherwise, a judged result (or a judged contradiction) waits on a person: every judged result is `review` until a certified band admits it |
+  | `attested` | an attested criterion with a recorded attestation (else `insufficient`) |
+  | `unreachable` | the plan found no journey step that can evidence it; never `met` |
+  | `retired` | it no longer counts |
+
+  The order is `not_met` over `insufficient` over `review` over `met`: a
+  contradiction dominates a support, and unknown is never folded into a pass.
+  A prose criterion (imported, not yet typed) is `review` whatever its
+  judgments say, and never `met`.
+  """
+
+  @verdicts ~w(met not_met insufficient review attested unreachable retired)
+
+  @doc "Every verdict."
+  @spec verdicts() :: [String.t()]
+  def verdicts, do: @verdicts
+
+  @typedoc "What the verdict of an observed criterion is computed from."
+  @type input :: %{
+          plan: map(),
+          ir: map(),
+          facts: [map()],
+          contradiction_facts: [map()],
+          judged: [map()],
+          contradictions: [map()],
+          coverage: %{missing: [String.t()]}
+        }
+
+  @doc "The verdict and its reasons for an observed criterion (see the moduledoc)."
+  @spec observed(input()) :: %{String.t() => term()}
+  def observed(%{plan: %{"status" => "unreachable"} = plan}) do
+    %{
+      "verdict" => "unreachable",
+      "reasons" =>
+        ["no journey step can evidence it"] ++
+          Enum.map(plan["missing"], &"missing #{&1["dimension"]}: #{&1["detail"]}")
+    }
+  end
+
+  def observed(input) do
+    {out, unknown, review} = {[], [], []}
+
+    # Deterministic observations: per observation, per locale.
+    {o1, u1} = deterministic(input)
+
+    # Judged observations.
+    {o2, u2, r2} = judged(input.judged)
+
+    # Contradictions: deterministic ones found outside the candidates, and judged ones.
+    o3 =
+      for %{"partition" => "out"} = f <- input.contradiction_facts,
+          do:
+            "contradicted in run #{f["run"]} (#{f["locale"]}, #{f["journey"]} step #{f["step"]}): #{f["reason"]}"
+
+    {o4, r4} = contradictions(input.contradictions)
+
+    plan_unknown =
+      if input.plan["status"] == "partial",
+        do:
+          Enum.map(
+            input.plan["missing"],
+            &"the plan is partial: missing #{&1["dimension"]} #{inspect(&1["value"])}"
+          ),
+        else: []
+
+    out = out ++ o1 ++ o2 ++ o3 ++ o4
+    unknown = unknown ++ plan_unknown ++ input.coverage.missing ++ u1 ++ u2
+    review = review ++ r2 ++ r4
+
+    cond do
+      out != [] ->
+        %{"verdict" => "not_met", "reasons" => out}
+
+      unknown != [] ->
+        %{"verdict" => "insufficient", "reasons" => unknown}
+
+      review != [] ->
+        %{"verdict" => "review", "reasons" => review}
+
+      true ->
+        %{
+          "verdict" => "met",
+          "reasons" => ["every observation is admitted in, and nothing contradicts it"]
+        }
+    end
+  end
+
+  @doc "The verdict of an attested criterion: `attested` with an attestation, else `insufficient`."
+  @spec attested(map() | nil) :: %{String.t() => term()}
+  def attested(%{} = attestation) when map_size(attestation) > 0,
+    do: %{
+      "verdict" => "attested",
+      "reasons" => ["attested by #{attestation["by"] || attestation[:by] || "a person"}"]
+    }
+
+  def attested(_none),
+    do: %{
+      "verdict" => "insufficient",
+      "reasons" => ["no attestation is recorded; a person must attest it"]
+    }
+
+  @doc "The verdict of a prose criterion: always `review` (see the moduledoc)."
+  @spec prose([map()]) :: %{String.t() => term()}
+  def prose(results) do
+    found =
+      for r <- results,
+          r["verdict"] in ["supports", "contradicts"],
+          do: "#{r["locale"]}: the model said #{r["verdict"]}: #{r["reason"]}"
+
+    %{
+      "verdict" => "review",
+      "reasons" => ["a prose criterion is decided by a person until it is typed" | found]
+    }
+  end
+
+  defp deterministic(input) do
+    observations =
+      for {%{"observations" => obs}, bi} <- Enum.with_index(input.ir["observe"]),
+          {o, oi} <- Enum.with_index(obs),
+          o["type"] != "judged",
+          do: {bi, oi, o["type"]}
+
+    by = Enum.group_by(input.facts, &{&1["block"], &1["observation"]})
+
+    Enum.reduce(observations, {[], []}, fn {bi, oi, type}, {out, unknown} ->
+      facts = Map.get(by, {bi, oi}, [])
+      locales = facts |> Enum.group_by(& &1["locale"])
+
+      cond do
+        facts == [] ->
+          {out, unknown ++ ["#{type} (#{bi}.#{oi}) has no fact: no evidence step reads it"]}
+
+        true ->
+          per =
+            Map.new(locales, fn {locale, fs} ->
+              parts = Enum.map(fs, & &1["partition"])
+
+              {locale,
+               cond do
+                 "out" in parts -> {:out, Enum.find(fs, &(&1["partition"] == "out"))}
+                 "in" in parts -> {:in, nil}
+                 true -> {:unknown, hd(fs)}
+               end}
+            end)
+
+          o =
+            for {l, {:out, f}} <- Enum.sort(per),
+                do: "#{type} (#{bi}.#{oi}) is out in #{l} (run #{f["run"]}): #{f["reason"]}"
+
+          u =
+            for {l, {:unknown, f}} <- Enum.sort(per),
+                do: "#{type} (#{bi}.#{oi}) is unknown in #{l} (run #{f["run"]}): #{f["reason"]}"
+
+          {out ++ o, unknown ++ u}
+      end
+    end)
+  end
+
+  defp judged(results) do
+    Enum.reduce(results, {[], [], []}, fn r, {out, unknown, review} ->
+      what = "judged #{r["observation"]} in #{r["locale"]}"
+
+      case {r["verdict"], r["band"]} do
+        {"supports", "admitted"} ->
+          {out, unknown, review}
+
+        {"contradicts", "admitted"} ->
+          {out ++ ["#{what}: admitted contradicts: #{r["reason"]}"], unknown, review}
+
+        {"insufficient", _} ->
+          {out, unknown ++ ["#{what} is insufficient: #{r["citation_error"] || r["reason"]}"],
+           review}
+
+        {verdict, _band} ->
+          {out, unknown,
+           review ++ ["#{what}: #{verdict}, for a person to decide: #{r["reason"]}"]}
+      end
+    end)
+  end
+
+  defp contradictions(results) do
+    Enum.reduce(results, {[], []}, fn r, {out, review} ->
+      case {r["verdict"], r["band"]} do
+        {"contradicts", "admitted"} ->
+          {out ++ ["an admitted contradiction in #{r["locale"]}: #{r["reason"]}"], review}
+
+        {"contradicts", _} ->
+          {out,
+           review ++
+             [
+               "a possible contradiction in #{r["locale"]}, for a person to decide: #{r["reason"]}"
+             ]}
+
+        _none ->
+          {out, review}
+      end
+    end)
+  end
+end

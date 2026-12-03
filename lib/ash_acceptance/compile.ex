@@ -1,0 +1,512 @@
+defmodule AshAcceptance.Compile do
+  @moduledoc """
+  The evidence compiler: from the declared criteria, the declared journeys and
+  the recorded runs of one source tree, every criterion's verdict, as one
+  read-only `AshAcceptance.Candidate`.
+
+      {:ok, runs} = ... # AshAcceptance.Evidence.Run.from_dir/1 for each run
+      AshAcceptance.Compile.run(declared, journeys, runs,
+        tree: %{commit: sha, id: tree_sha},
+        judge: AshAcceptance.Judge.load!(),
+        world: MyApp.Acceptance.EvidenceWorld,
+        attestations: %{"OFF-1/AC-4" => %{"by" => "qa", "at" => "2026-12-01"}},
+        prose: [%{"id" => "IMP-1/AC-1", "version" => 1, "wording" => "...", "locales" => ["fr"]}]
+      )
+      #=> {:ok, %AshAcceptance.Candidate{}} | {:error, %AshAcceptance.Judge.Stop{}} | {:error, message}
+
+  ## The stages
+
+    1. **collect** (`AshAcceptance.Evidence.Collect`): the runs that are
+       evidence for the tree, and their atoms.
+    2. **facts** (`facts/4`, pure): the plan's candidate steps in each used run,
+       each deterministic observation over the step it reads
+       (`AshAcceptance.Evidence.Observe`), and the deterministic contradiction
+       search: an `untranslated` observation is also evaluated on every other
+       evidence step of the criterion's surfaces in its locales, so a run of any
+       journey, an acceptance candidate or not, that shows untranslated text
+       there contradicts it. Locale, stack and step are decided here; no model
+       sees an atom from another locale or step.
+    3. **judge** (`AshAcceptance.Cascade`): the judge is readied (identity,
+       pinned digests, canary); each `judged` observation is asked once per
+       locale over the atoms of the steps its block reads (`from:`: `:figure`,
+       `:a11y_text` and `:data_model` are figure, text and record atoms); a
+       contradiction search asks, per locale, whether any evidence atom of the
+       criterion's persona and surfaces contradicts it; a prose criterion is
+       asked per locale over every atom in it, never admitted.
+    4. **verdict** (`AshAcceptance.Verdict`) per criterion, and the candidate.
+
+  ## Stops
+
+  A judge that is not configured, not ready, or that fails any call stops the
+  compile with `{:error, %AshAcceptance.Judge.Stop{}}`, naming the stage and
+  the reason. Nothing falls back, and no candidate is built: a compile that
+  stopped has no partial candidate to mistake for a complete one.
+  """
+
+  alias AshAcceptance.{Candidate, Cascade, Info, Judge, Plan, Verdict}
+  alias AshAcceptance.Cascade.Prompts
+  alias AshAcceptance.Evidence.{Catalog, Collect, Fact, Observe}
+  alias AshAcceptance.Judge.Stop
+
+  @judged_from %{"figure" => :figure, "a11y_text" => :text, "data_model" => :record}
+  @contradiction_kinds [:text, :record, :figure]
+  @prose_kinds [:text, :record, :figure, :catalog]
+
+  @typedoc "The deterministic facts of one criterion (`facts/4`)."
+  @type criterion_facts :: %{
+          plan: map(),
+          facts: [Fact.t()],
+          contradiction_facts: [Fact.t()],
+          coverage: %{missing: [String.t()]},
+          reads: [{non_neg_integer(), Collect.Step.t()}]
+        }
+
+  # --- the deterministic facts --------------------------------------------------
+
+  @doc """
+  The deterministic facts of every declared criterion over `collected`
+  (`AshAcceptance.Evidence.Collect.collect/3`), by criterion id. Pure: no
+  judge, no network, no clock. `opts`: `world` (an
+  `AshAcceptance.Evidence.World`, else every fixture is unknown).
+  """
+  @spec facts(AshAcceptance.Specs.declared(), map(), Collect.t(), keyword()) :: %{
+          String.t() => criterion_facts()
+        }
+  def facts(declared, journeys, collected, opts \\ []) do
+    plan = Plan.plan(declared, journeys)
+    catalogs = catalogs(declared)
+    by_run = collected.steps |> Enum.group_by(&run_key/1) |> Enum.sort()
+
+    Map.new(plan["criteria"], fn entry ->
+      entry_of = declared[entry["id"]]
+
+      env = %{
+        criterion: entry_of.ir,
+        registry: Info.surface_registry(entry_of.module),
+        catalog: catalogs[Info.gettext(entry_of.module)],
+        world: opts[:world]
+      }
+
+      {entry["id"], criterion_facts(entry, env, by_run, collected.steps)}
+    end)
+  end
+
+  @doc "The facts as canonical JSON: the same evidence gives the same bytes."
+  @spec facts_json(%{String.t() => criterion_facts()}) :: String.t()
+  def facts_json(facts) do
+    facts
+    |> Map.new(fn {id, f} ->
+      {id,
+       %{
+         "facts" => Enum.map(f.facts, &Fact.to_json/1),
+         "contradiction_facts" => Enum.map(f.contradiction_facts, &Fact.to_json/1),
+         "coverage" => %{"missing" => f.coverage.missing}
+       }}
+    end)
+    |> AshJourneys.Ir.canonical_json()
+  end
+
+  defp catalogs(declared) do
+    declared
+    |> Enum.map(fn {_id, %{module: m}} -> Info.gettext(m) end)
+    |> Enum.uniq()
+    |> Enum.reject(&is_nil/1)
+    |> Map.new(fn backend ->
+      case Catalog.load(backend) do
+        {:ok, catalog} -> {backend, catalog}
+        {:error, _} -> {backend, nil}
+      end
+    end)
+  end
+
+  defp run_key(step), do: {step.manifest.run_id, step.journey, step.locale, step.attempt}
+
+  defp criterion_facts(%{"status" => status} = entry, env, by_run, all_steps)
+       when status in ["reachable", "partial"] do
+    ir = env.criterion
+
+    blocks =
+      for {_key, steps} <- by_run,
+          run_steps = Map.new(steps, &{&1.name, &1}),
+          first = hd(steps),
+          wanted?(ir["locales"], first.locale) and wanted?(ir["stacks"], first.stack),
+          c <- entry["candidates"],
+          c["journey"] == first.journey,
+          {block, bi} <- Enum.with_index(ir["observe"]),
+          {:ok, at} <- [Observe.locate(ir, block, first.journey_ir, c["step"])] do
+        reads = run_steps[at.reads] || placeholder(first, at.reads)
+        facts = Observe.block(env, bi, block, reads, [at.act | at.after], run_steps)
+        {bi, reads, Map.has_key?(run_steps, at.reads), facts}
+      end
+
+    facts =
+      blocks
+      |> Enum.flat_map(&elem(&1, 3))
+      |> Enum.uniq_by(& &1.subject)
+      |> Enum.sort_by(& &1.subject)
+
+    reads = for {bi, s, true, _} <- blocks, uniq: true, do: {bi, s}
+
+    %{
+      plan: entry,
+      facts: facts,
+      contradiction_facts: contradiction_facts(env, reads, all_steps),
+      coverage: %{missing: coverage(ir, blocks)},
+      reads: Enum.sort_by(reads, fn {bi, s} -> {bi, run_key(s), s.name} end)
+    }
+  end
+
+  defp criterion_facts(entry, _env, _by_run, _all_steps),
+    do: %{plan: entry, facts: [], contradiction_facts: [], coverage: %{missing: []}, reads: []}
+
+  defp wanted?([], _value), do: true
+  defp wanted?(wanted, value), do: value in wanted
+
+  # A step the block reads that is not evidence in this run: the gate in
+  # `Observe.block/6` finds it missing and makes every observation unknown.
+  defp placeholder(step, name), do: %{step | name: name, step: nil, ir: nil, atoms: %{}}
+
+  # Every locale and stack the criterion names needs a first-attempt run of a
+  # candidate journey; a criterion naming none needs one run at all.
+  defp coverage(ir, blocks) do
+    seen = for {_bi, s, _evidence?, _facts} <- blocks, do: s
+
+    case {ir["locales"], ir["stacks"], seen} do
+      {[], [], []} ->
+        ["no first-attempt run of a candidate journey is evidence for this tree"]
+
+      {locales, stacks, _} ->
+        for(
+          l <- locales,
+          not Enum.any?(seen, &(&1.locale == l)),
+          do: "no first-attempt run of a candidate journey in locale #{l}"
+        ) ++
+          for(
+            s <- stacks,
+            not Enum.any?(seen, &(&1.stack == s)),
+            do: "no first-attempt run of a candidate journey on stack #{s}"
+          )
+    end
+  end
+
+  defp contradiction_facts(env, reads, all_steps) do
+    ir = env.criterion
+    read_keys = MapSet.new(reads, fn {_bi, s} -> {run_key(s), s.name} end)
+
+    for {block, bi} <- Enum.with_index(ir["observe"]),
+        {%{"type" => "untranslated"} = o, oi} <- Enum.with_index(block["observations"]),
+        surfaces = for({^bi, s} <- reads, s.surface != nil, uniq: true, do: s.surface),
+        s <- all_steps,
+        s.surface in surfaces,
+        wanted?(ir["locales"], s.locale),
+        not MapSet.member?(read_keys, {run_key(s), s.name}),
+        %Fact{partition: :out} = f <- [Observe.observation(env, bi, oi, o, s)] do
+      %{f | contradiction?: true}
+    end
+    |> Enum.uniq_by(& &1.subject)
+    |> Enum.sort_by(& &1.subject)
+  end
+
+  # --- the compile ---------------------------------------------------------------
+
+  @doc """
+  Compiles a candidate (see the moduledoc). `opts`: `tree` (`%{commit:, id:}`,
+  full SHAs; required), `judge` (an `AshAcceptance.Judge`, or its keyword
+  configuration; required), `world`, `attestations` (criterion id =>
+  `%{"by" => ...}`), `prose` (prose criteria: `%{"id", "version", "wording",
+  "locales"}`).
+  """
+  @spec run(AshAcceptance.Specs.declared(), map(), [AshAcceptance.Evidence.Run.t()], keyword()) ::
+          {:ok, Candidate.t()} | {:error, Stop.t()} | {:error, String.t()}
+  def run(declared, journeys, runs, opts) do
+    tree = Keyword.fetch!(opts, :tree)
+    prose = opts[:prose] || []
+
+    with {:ok, judge} <- judge(opts[:judge]),
+         :ok <- prose_ids(prose, declared),
+         {:ok, collected} <- Collect.collect(runs, tree, journeys),
+         {:ok, judge} <- Judge.ready(judge) do
+      facts = facts(declared, journeys, collected, opts)
+
+      ctx = %{
+        tree: %{"commit" => tree.commit, "id" => tree.id},
+        figure: figure_reader(runs),
+        never_admit: false
+      }
+
+      with {:ok, observed} <- judge_criteria(judge, declared, facts, collected, ctx, opts),
+           {:ok, prose} <- judge_prose(judge, prose, collected, ctx) do
+        {:ok,
+         Candidate.build(%{
+           tree: ctx.tree,
+           criteria: observed ++ prose,
+           runs: collected.used,
+           excluded: collected.excluded,
+           versions: versions(judge)
+         })}
+      end
+    end
+  end
+
+  defp judge(%Judge{} = judge), do: {:ok, judge}
+  defp judge(config) when is_list(config), do: Judge.load(config)
+
+  defp judge(nil),
+    do: {:error, Stop.new(:config, :not_configured, "no judge was given to the compile")}
+
+  defp prose_ids(prose, declared) do
+    ids = Enum.map(prose, & &1["id"])
+
+    cond do
+      Enum.any?(
+        prose,
+        &(not (is_binary(&1["id"]) and is_integer(&1["version"]) and &1["wording"] != nil))
+      ) ->
+        {:error, "a prose criterion needs an id, a version and its wording"}
+
+      (clash = Enum.filter(ids, &Map.has_key?(declared, &1))) != [] ->
+        {:error, "prose criteria #{inspect(clash)} reuse a declared criterion's id"}
+
+      length(Enum.uniq(ids)) != length(ids) ->
+        {:error, "two prose criteria share an id"}
+
+      true ->
+        :ok
+    end
+  end
+
+  defp figure_reader(runs) do
+    by_key =
+      Map.new(runs, fn r ->
+        m = r.manifest
+        {{m.run_id, m.journey, m.locale, m.retries + 1}, r}
+      end)
+
+    fn atom ->
+      case by_key[{atom.run, atom.journey, atom.locale, atom.attempt}] do
+        %{figures: read} when is_function(read, 1) -> read.(atom.figure.file)
+        _ -> {:error, :figures_not_at_hand}
+      end
+    end
+  end
+
+  defp versions(judge) do
+    %{
+      "candidate_format" => Candidate.format(),
+      "ir_format" => AshAcceptance.Ir.format(),
+      "plan_format" => 1,
+      "ash_acceptance" => to_string(Application.spec(:ash_acceptance, :vsn) || "dev"),
+      "judge" => Judge.versions(judge)
+    }
+  end
+
+  defp judge_criteria(judge, declared, facts, collected, ctx, opts) do
+    attestations = opts[:attestations] || %{}
+
+    facts
+    |> Enum.sort_by(&elem(&1, 0))
+    |> Enum.reduce_while({:ok, []}, fn {id, f}, {:ok, acc} ->
+      case criterion(judge, id, declared[id], f, collected, ctx, attestations) do
+        {:ok, entry} -> {:cont, {:ok, acc ++ [entry]}}
+        {:error, _} = error -> {:halt, error}
+      end
+    end)
+  end
+
+  defp criterion(judge, id, declared, f, collected, ctx, attestations) do
+    ir = declared.ir
+
+    base = %{
+      "id" => id,
+      "kind" => "observed",
+      "version" => ir["version"],
+      "hash" => declared.hash,
+      "item" => ir["item"],
+      "risk" => ir["risk"],
+      "status" => f.plan["status"],
+      "facts" => Enum.map(f.facts, &Fact.to_json/1),
+      "contradiction_facts" => Enum.map(f.contradiction_facts, &Fact.to_json/1),
+      "judged" => [],
+      "contradictions" => []
+    }
+
+    case f.plan["status"] do
+      "retired" ->
+        {:ok,
+         Map.merge(base, %{
+           "kind" => "retired",
+           "verdict" => "retired",
+           "reasons" => [f.plan["retired_reason"]]
+         })}
+
+      "attested" ->
+        {:ok,
+         base |> Map.put("kind", "attested") |> Map.merge(Verdict.attested(attestations[id]))}
+
+      "unreachable" ->
+        {:ok, Map.merge(base, Verdict.observed(%{plan: f.plan}))}
+
+      _observed ->
+        with {:ok, judged} <- judged(judge, ir, f, ctx),
+             {:ok, contradictions} <- contradictions(judge, ir, f, collected, ctx) do
+          verdict =
+            Verdict.observed(%{
+              plan: f.plan,
+              ir: ir,
+              facts: base["facts"],
+              contradiction_facts: base["contradiction_facts"],
+              judged: judged,
+              contradictions: contradictions,
+              coverage: f.coverage
+            })
+
+          entry = Map.merge(base, %{"judged" => judged, "contradictions" => contradictions})
+          {:ok, entry |> Map.merge(verdict) |> Map.put("evidence", evidence(entry, collected))}
+        end
+    end
+  end
+
+  # Each judged observation, per locale, over the atoms of the steps its block reads.
+  defp judged(judge, ir, f, ctx) do
+    asks =
+      for {block, bi} <- Enum.with_index(ir["observe"]),
+          {%{"type" => "judged"} = o, _oi} <- Enum.with_index(block["observations"]),
+          locale <-
+            f.reads
+            |> Enum.filter(&(elem(&1, 0) == bi))
+            |> Enum.map(&elem(&1, 1).locale)
+            |> Enum.uniq()
+            |> Enum.sort() do
+        kinds = o |> Map.get("from", ["figure", "a11y_text"]) |> Enum.map(&@judged_from[&1])
+
+        atoms =
+          for {^bi, s} <- f.reads,
+              s.locale == locale,
+              a <- Map.values(s.atoms),
+              a.kind in kinds,
+              do: a
+
+        {%{
+           kind: :judged,
+           criterion: ir["id"],
+           version: ir["version"],
+           observation: o["name"],
+           claim: Prompts.claim(ir["wording"], o["question"]),
+           locale: locale
+         }, Enum.uniq_by(atoms, & &1.id)}
+      end
+
+    cascade_all(judge, asks, ctx)
+  end
+
+  # Per locale, the criterion's persona on its surfaces, in every evidence run.
+  defp contradictions(judge, ir, f, collected, ctx) do
+    surfaces =
+      [ir["act"] && ir["act"]["surface"] | for({_bi, s} <- f.reads, do: s.surface)]
+      |> Enum.reject(&is_nil/1)
+      |> Enum.uniq()
+
+    locales = for({_bi, s} <- f.reads, uniq: true, do: s.locale) |> Enum.sort()
+
+    asks =
+      for locale <- locales do
+        atoms =
+          for {_id, a} <- Enum.sort(collected.atoms),
+              a.locale == locale,
+              a.role == ir["as"],
+              a.surface in surfaces,
+              a.kind in @contradiction_kinds,
+              do: a
+
+        {%{
+           kind: :contradiction,
+           criterion: ir["id"],
+           version: ir["version"],
+           observation: "contradiction",
+           claim: Prompts.claim(ir["wording"]),
+           locale: locale
+         }, atoms}
+      end
+
+    cascade_all(judge, asks, ctx)
+  end
+
+  defp cascade_all(judge, asks, ctx) do
+    Enum.reduce_while(asks, {:ok, []}, fn {query, atoms}, {:ok, acc} ->
+      case Cascade.run(judge, query, atoms, ctx) do
+        {:ok, result} -> {:cont, {:ok, acc ++ [result]}}
+        {:error, %Stop{}} = error -> {:halt, error}
+      end
+    end)
+  end
+
+  defp judge_prose(judge, prose, collected, ctx) do
+    used_locales = collected.used |> Enum.map(& &1["locale"]) |> Enum.uniq() |> Enum.sort()
+
+    prose
+    |> Enum.sort_by(& &1["id"])
+    |> Enum.reduce_while({:ok, []}, fn p, {:ok, acc} ->
+      locales = if (p["locales"] || []) == [], do: used_locales, else: Enum.sort(p["locales"])
+
+      asks =
+        for locale <- locales do
+          atoms =
+            for {_id, a} <- Enum.sort(collected.atoms),
+                a.locale == locale,
+                a.kind in @prose_kinds,
+                do: a
+
+          {%{
+             kind: :prose,
+             criterion: p["id"],
+             version: p["version"],
+             observation: "prose",
+             claim: Prompts.claim(p["wording"]),
+             locale: locale
+           }, atoms}
+        end
+
+      case cascade_all(judge, asks, %{ctx | never_admit: true}) do
+        {:ok, results} ->
+          entry =
+            %{
+              "id" => p["id"],
+              "kind" => "prose",
+              "version" => p["version"],
+              "status" => "prose",
+              "facts" => [],
+              "contradiction_facts" => [],
+              "judged" => results,
+              "contradictions" => []
+            }
+            |> Map.merge(Verdict.prose(results))
+
+          {:cont, {:ok, acc ++ [Map.put(entry, "evidence", evidence(entry, collected))]}}
+
+        error ->
+          {:halt, error}
+      end
+    end)
+  end
+
+  # The digest of every atom a criterion's facts read or its judgments shortlisted.
+  defp evidence(entry, collected) do
+    ids =
+      Enum.flat_map(entry["facts"] ++ entry["contradiction_facts"], & &1["atoms"]) ++
+        Enum.flat_map(
+          entry["judged"] ++ entry["contradictions"],
+          &((&1["shortlist"] || []) ++ (&1["cited"] || []))
+        )
+
+    ids
+    |> Enum.uniq()
+    |> Enum.sort()
+    |> Enum.flat_map(fn id ->
+      case collected.atoms[id] do
+        nil -> []
+        a -> [{id, a.digest}]
+      end
+    end)
+    |> Map.new()
+  end
+end

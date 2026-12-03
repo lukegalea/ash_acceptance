@@ -195,7 +195,13 @@ defmodule AshAcceptance.Plan do
     )
   end
 
-  defp performs?(node, %{"type" => type, "surface" => surface, "target" => target}) do
+  @doc """
+  Whether journey IR node `node` performs the criterion IR's `act` (same kind,
+  surface and target). The evidence compiler finds the act, and each `after`
+  interaction, in a run with it.
+  """
+  @spec performs?(map(), map()) :: boolean()
+  def performs?(node, %{"type" => type, "surface" => surface, "target" => target}) do
     node["type"] == type and node["surface"] == surface and target?(node, type, target)
   end
 

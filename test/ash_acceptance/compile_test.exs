@@ -1,0 +1,472 @@
+defmodule AshAcceptance.CompileTest do
+  @moduledoc """
+  The compiler end to end, with stub components: verdicts, the cascade's
+  guarantees, every way the judge is unavailable, and the candidate.
+  """
+
+  use ExUnit.Case, async: true
+
+  import AshAcceptance.Test.Evidence
+
+  alias AshAcceptance.{Bands, Candidate, Compile, Gate, Judge}
+  alias AshAcceptance.Judge.Stop
+  alias AshAcceptance.Test.StubJudge
+
+  @world AshAcceptance.Test.EvidenceWorld
+
+  defp judge(overrides \\ []) do
+    overrides =
+      Keyword.update(overrides, :ledger, [pid: self()], &Keyword.put_new(&1, :pid, self()))
+
+    {:ok, judge} = Judge.load(StubJudge.config(overrides))
+    judge
+  end
+
+  defp compile(runs, opts \\ []) do
+    Compile.run(
+      Keyword.get(opts, :declared, declared()),
+      journeys(),
+      runs,
+      Keyword.merge([tree: tree(), judge: judge(), world: @world], opts)
+    )
+  end
+
+  defp by_id(%Candidate{criteria: criteria}), do: Map.new(criteria, &{&1["id"], &1})
+
+  defp drain_ledger(acc \\ []) do
+    receive do
+      {:ledger, entry} -> drain_ledger([entry | acc])
+    after
+      0 -> Enum.reverse(acc)
+    end
+  end
+
+  test "the fixture runs compile to a candidate: met, review (judged), attested" do
+    {:ok, candidate} =
+      compile([revoke("en"), revoke("fr")], attestations: %{"OFF-1/AC-4" => %{"by" => "qa"}})
+
+    c = by_id(candidate)
+    assert c["OFF-1/AC-1"]["verdict"] == "met"
+    assert c["OFF-1/AC-2"]["verdict"] == "met"
+    # A judged observation is review until a band table admits it.
+    assert c["OFF-1/AC-3"]["verdict"] == "review"
+
+    assert [%{"verdict" => "supports", "band" => "review", "band_table_version" => nil}] =
+             c["OFF-1/AC-3"]["judged"]
+
+    assert c["OFF-1/AC-4"]["verdict"] == "attested"
+    assert candidate.summary["met"] == 2
+    assert candidate.complete
+    assert Candidate.verify(candidate) == :ok
+  end
+
+  test "the candidate carries verdicts, evidence digests, and model, prompt and band-table versions" do
+    table = %Bands{version: "bt-7", certified_by: "qa lead"}
+
+    {:ok, candidate} =
+      compile([revoke("en"), revoke("fr")], judge: judge(settings: [band_table: table]))
+
+    assert [%{"manifest_sha256" => sha, "run_id" => "ci-1"} | _] = candidate.runs
+    assert sha =~ ~r/^[0-9a-f]{64}$/
+
+    ac1 = by_id(candidate)["OFF-1/AC-1"]
+    assert map_size(ac1["evidence"]) > 0
+
+    assert Enum.all?(ac1["evidence"], fn {id, digest} ->
+             id =~ ~r/^A[0-9a-f]{12}$/ and digest =~ ~r/^[0-9a-f]{64}$/
+           end)
+
+    assert ac1["hash"] =~ ~r/^[0-9a-f]{64}$/
+
+    v = candidate.versions["judge"]
+    assert v["band_table"] == "bt-7"
+    assert %{"decision" => _, "verdict" => _} = v["prompts"]
+
+    assert %{"model" => "stub", "runtime" => "stub", "adapter" => "AshAcceptance.Test.StubJudge"} =
+             v["components"][:decider]
+
+    assert candidate.versions["candidate_format"] == Candidate.format()
+
+    # With a certified table, the judged observation is admitted, carrying its version.
+    ac3 = by_id(candidate)["OFF-1/AC-3"]
+    assert [%{"band" => "admitted", "band_table_version" => "bt-7"}] = ac3["judged"]
+    assert ac3["verdict"] == "met"
+  end
+
+  test "every decision and verdict is in the ledger, with its versions" do
+    {:ok, _candidate} = compile([revoke("fr")])
+    entries = drain_ledger()
+    assert Enum.any?(entries, &(&1["answer_kind"] == "decision"))
+    verdicts = Enum.filter(entries, &(&1["answer_kind"] == "verdict"))
+    assert verdicts != []
+
+    for e <- entries do
+      assert e["family"] == "ash_acceptance"
+      assert e["model_version"] == "stub"
+      assert e["prompt_version"] =~ ~r/^[0-9a-f]{64}$/
+      assert e["state_digest"] =~ ~r/^[0-9a-f]{64}$/
+      assert e["atom_ids"] != []
+      assert e["tree"]["commit"] == tree().commit
+    end
+
+    # No admission without a recorded band table version.
+    assert Enum.all?(verdicts, &(&1["band"] != "admitted" or is_binary(&1["band_table_version"])))
+    assert Enum.all?(verdicts, &(&1["band"] == "review"))
+  end
+
+  test "a judged supports at 0.999 is still review with no band table" do
+    j = judge(decider: [decide: fn _ -> {"supports", 0.999} end])
+    {:ok, candidate} = compile([revoke("fr")], judge: j)
+    ac3 = by_id(candidate)["OFF-1/AC-3"]
+    assert [%{"band" => "review", "band_table_version" => nil}] = ac3["judged"]
+    assert ac3["verdict"] == "review"
+  end
+
+  # A verdicter that answers the canary correctly, and `answer` otherwise: the
+  # canary would stop the compile before a misbehaving verdicter was used.
+  defp past_the_canary(answer) do
+    fn %{"shortlist" => [first | _] = shortlist} ->
+      if Enum.map(shortlist, & &1.id) == ["C1", "C2"],
+        do: %{verdict: "supports", reason: "the heading", cited_ids: [first.id]},
+        else: answer
+    end
+  end
+
+  test "a verdicter that cites outside the shortlist fails the canary" do
+    j =
+      judge(
+        verdicter: [
+          verdict: fn _ ->
+            %{verdict: "supports", reason: "see A0", cited_ids: ["A000000000000"]}
+          end
+        ]
+      )
+
+    assert {:error, %Stop{stage: :canary, reason: :canary_failed}} =
+             compile([revoke("fr")], judge: j)
+  end
+
+  test "a citation outside the shortlist makes the observation insufficient" do
+    j =
+      judge(
+        verdicter: [
+          verdict:
+            past_the_canary(%{
+              verdict: "supports",
+              reason: "see A0",
+              cited_ids: ["A000000000000"]
+            })
+        ]
+      )
+
+    {:ok, candidate} = compile([revoke("fr")], judge: j)
+    ac3 = by_id(candidate)["OFF-1/AC-3"]
+
+    assert [
+             %{
+               "verdict" => "insufficient",
+               "model_verdict" => "supports",
+               "citation_error" => err
+             }
+           ] = ac3["judged"]
+
+    assert err =~ "outside the shortlist"
+    assert ac3["verdict"] == "insufficient"
+  end
+
+  test "a supports that cites nothing is insufficient" do
+    j =
+      judge(
+        verdicter: [
+          verdict: past_the_canary(%{verdict: "supports", reason: "trust me", cited_ids: []})
+        ]
+      )
+
+    {:ok, candidate} = compile([revoke("fr")], judge: j)
+    assert [%{"verdict" => "insufficient"}] = by_id(candidate)["OFF-1/AC-3"]["judged"]
+  end
+
+  test "stage 3 drops irrelevant atoms at 0.85 or more; with none left, the judged observation is insufficient" do
+    j =
+      judge(
+        decider: [
+          decide: fn text ->
+            if text =~ "heading \"People\"", do: {"supports", 0.9}, else: {"irrelevant", 0.9}
+          end
+        ]
+      )
+
+    {:ok, candidate} = compile([revoke("fr")], judge: j)
+
+    assert [%{"verdict" => "insufficient", "reason" => reason}] =
+             by_id(candidate)["OFF-1/AC-3"]["judged"]
+
+    assert reason =~ "dropped every atom"
+  end
+
+  test "stage 4 sees a figure only with its transcription, and only figures it can verify" do
+    png = "\x89PNG fake bytes"
+
+    figure = %AshJourneys.Manifest.Figure{
+      name: "people",
+      file: "people.png",
+      file_sha256: AshAcceptance.Evidence.Atom.sha256(png),
+      a11y: a11y(~s(- heading "Personnes" [level=1]))
+    }
+
+    j = judge(verdicter: [pid: self()])
+
+    {:ok, _} =
+      compile([revoke("fr", figures: [figure]) |> with_figures(%{"people.png" => png})], judge: j)
+
+    assert_received {:verdict_request, %{"shortlist" => shortlist}}
+    for item <- shortlist, item.image != nil, do: assert(item.text != "")
+
+    {:error, %Stop{reason: :figure_unavailable}} =
+      compile([revoke("fr", figures: [figure]) |> with_figures(%{"people.png" => "tampered"})],
+        judge: j
+      )
+  end
+
+  defp with_figures(run, files),
+    do: %{run | figures: fn file -> Map.fetch(files, file) |> ok_or(:enoent) end}
+
+  defp ok_or({:ok, v}, _), do: {:ok, v}
+  defp ok_or(:error, e), do: {:error, e}
+
+  describe "contradictions dominate" do
+    test "a regression run in French showing English makes the criterion not met, never met" do
+      {:ok, candidate} = compile([revoke("fr"), browse("fr", ~s(- heading "People" [level=1]))])
+      ac3 = by_id(candidate)["OFF-1/AC-3"]
+      assert ac3["verdict"] == "not_met"
+
+      assert [%{"journey" => "browse_people", "partition" => "out", "contradiction" => true}] =
+               ac3["contradiction_facts"]
+    end
+
+    test "even when every judged result is admitted" do
+      table = %Bands{version: "bt-1", certified_by: "qa lead"}
+
+      {:ok, candidate} =
+        compile([revoke("fr"), browse("fr", ~s(- heading "People" [level=1]))],
+          judge: judge(settings: [band_table: table])
+        )
+
+      assert by_id(candidate)["OFF-1/AC-3"]["verdict"] == "not_met"
+    end
+
+    test "a judged contradiction found by the search is review, or not met once admitted" do
+      contradicts = fn text ->
+        if text =~ "Actif", do: {"contradicts", 0.95}, else: {"supports", 0.9}
+      end
+
+      verdict = fn atoms_ids ->
+        fn %{"shortlist" => [first | _]} ->
+          if first.text =~ "Actif",
+            do: %{verdict: "contradicts", reason: "dana is still active", cited_ids: [first.id]},
+            else: %{
+              verdict: "supports",
+              reason: "ok",
+              cited_ids: Enum.take(atoms_ids, 0) ++ [first.id]
+            }
+        end
+      end
+
+      {:ok, candidate} =
+        compile([revoke("en"), revoke("fr")],
+          judge: judge(decider: [decide: contradicts], verdicter: [verdict: verdict.([])])
+        )
+
+      ac1 = by_id(candidate)["OFF-1/AC-1"]
+
+      assert Enum.any?(
+               ac1["contradictions"],
+               &(&1["verdict"] == "contradicts" and &1["band"] == "review")
+             )
+
+      assert ac1["verdict"] == "review"
+
+      table = %Bands{version: "bt-1", certified_by: "qa lead"}
+
+      {:ok, candidate} =
+        compile([revoke("en"), revoke("fr")],
+          judge:
+            judge(
+              decider: [decide: contradicts],
+              verdicter: [verdict: verdict.([])],
+              settings: [band_table: table]
+            )
+        )
+
+      assert by_id(candidate)["OFF-1/AC-1"]["verdict"] == "not_met"
+    end
+  end
+
+  test "a support only on a retry is insufficient" do
+    {:ok, candidate} = compile([revoke("en"), revoke("fr", retries: 1, run_id: "ci-2")])
+    ac1 = by_id(candidate)["OFF-1/AC-1"]
+    assert ac1["verdict"] == "insufficient"
+    assert "no first-attempt run of a candidate journey in locale fr" in ac1["reasons"]
+    assert [%{"run_id" => "ci-2", "reasons" => [%{"code" => "retried"} | _]}] = candidate.excluded
+  end
+
+  test "no world: fixtures are unknown, so the criterion is insufficient, never met" do
+    {:ok, candidate} = compile([revoke("en"), revoke("fr")], world: nil)
+    assert by_id(candidate)["OFF-1/AC-1"]["verdict"] == "insufficient"
+  end
+
+  test "an unreachable criterion is unreachable, never met; an attested one without attestation is insufficient" do
+    declared = declared([AshAcceptance.Test.OffboardingSpec, AshAcceptance.Test.UnreachableSpec])
+    {:ok, candidate} = compile([revoke("en"), revoke("fr")], declared: declared)
+    c = by_id(candidate)
+    assert c["OFF-2/AC-1"]["verdict"] == "unreachable"
+    assert c["OFF-1/AC-4"]["verdict"] == "insufficient"
+  end
+
+  test "a prose criterion is review, never admitted, even under a certified band table" do
+    table = %Bands{version: "bt-1", certified_by: "qa lead"}
+
+    prose = [
+      %{
+        "id" => "IMP-1/AC-1",
+        "version" => 1,
+        "wording" => "The people list is in French.",
+        "locales" => ["fr"]
+      }
+    ]
+
+    {:ok, candidate} =
+      compile([revoke("fr")],
+        prose: prose,
+        judge:
+          judge(decider: [decide: fn _ -> {"supports", 0.999} end], settings: [band_table: table])
+      )
+
+    p = by_id(candidate)["IMP-1/AC-1"]
+    assert p["verdict"] == "review"
+    assert p["kind"] == "prose"
+    assert Enum.all?(p["judged"], &(&1["band"] in ["review", "insufficient"]))
+
+    assert {:error, msg} =
+             compile([revoke("fr")], prose: [%{(prose |> hd()) | "id" => "OFF-1/AC-1"}])
+
+    assert msg =~ "reuse"
+  end
+
+  test "re-running gives the same candidate, byte for byte" do
+    {:ok, a} = compile([revoke("en"), revoke("fr")])
+    {:ok, b} = compile([revoke("fr"), revoke("en")])
+    assert Candidate.encode(a) == Candidate.encode(b)
+    assert a.digest == b.digest
+  end
+
+  describe "judge unavailable is a hard stop, with no candidate" do
+    for {name, overrides, stage, reason} <- [
+          {"embedding down", [embedder: [fail: {:embed, {:endpoint_down, "refused"}}]], :embedder,
+           :endpoint_down},
+          {"rerank down", [reranker: [fail: {:rerank, {:endpoint_down, "refused"}}]], :reranker,
+           :endpoint_down},
+          {"decider down", [decider: [fail: {:decide, {:endpoint_down, "refused"}}]], :decider,
+           :endpoint_down},
+          {"verdicter HTTP error", [verdicter: [fail: {:verdict, {:http_error, "HTTP 500"}}]],
+           :verdicter, :http_error},
+          {"identity down", [decider: [fail: {:identity, {:endpoint_down, "refused"}}]], :decider,
+           :endpoint_down},
+          {"digest mismatch", [decider: [reports_digest: "sha256:aaa", digest: "sha256:bbb"]],
+           :canary, :digest_mismatch},
+          {"digest unavailable", [decider: [digest: "sha256:bbb"]], :canary, :digest_unavailable}
+        ] do
+      test name do
+        assert {:error, %Stop{stage: unquote(stage), reason: unquote(reason)} = stop} =
+                 compile([revoke("en"), revoke("fr")],
+                   judge: judge(unquote(Macro.escape(overrides)))
+                 )
+
+        assert Exception.message(stop) =~ "judge unavailable"
+      end
+    end
+
+    test "a canary answered wrongly" do
+      assert {:error, %Stop{stage: :canary, reason: :canary_failed}} =
+               compile([revoke("en")],
+                 judge: judge(decider: [decide: fn _ -> {"irrelevant", 0.9} end])
+               )
+    end
+
+    test "a timeout" do
+      assert {:error, %Stop{reason: :timeout}} =
+               compile([revoke("en")],
+                 judge: judge(decider: [sleep: 200], settings: [timeout_ms: 50])
+               )
+    end
+
+    test "a ledger that cannot record" do
+      assert {:error, %Stop{stage: :ledger, reason: :record_failed}} =
+               compile([revoke("fr")], judge: judge(ledger: [fail: true]))
+    end
+
+    test "not configured, or configured without a component" do
+      assert {:error, %Stop{reason: :not_configured}} = compile([revoke("en")], judge: nil)
+      assert {:error, %Stop{reason: :not_configured}} = Judge.load(nil)
+
+      assert {:error, %Stop{stage: :ledger, reason: :not_configured}} =
+               Judge.load(Keyword.delete(StubJudge.config(), :ledger))
+
+      assert_raise Stop, ~r/judge unavailable/, fn ->
+        Judge.load!(Keyword.delete(StubJudge.config(), :ledger))
+      end
+    end
+
+    test "a component that refuses its configuration stops the load" do
+      assert {:error, %Stop{stage: :embedder, reason: :zero_day_retention_not_confirmed}} =
+               Judge.load(
+                 StubJudge.config(embedder: [configure: {:zero_day_retention_not_confirmed, "x"}])
+               )
+    end
+  end
+
+  describe "the gate" do
+    test "passes met and attested, blocks review, insufficient (unless waived), not met and unreachable" do
+      {:ok, candidate} =
+        compile([revoke("en"), revoke("fr")], attestations: %{"OFF-1/AC-4" => %{"by" => "qa"}})
+
+      assert {:blocked, [%{"id" => "OFF-1/AC-3", "verdict" => "review"}]} = Gate.check(candidate)
+
+      table = %Bands{version: "bt-1", certified_by: "qa lead"}
+
+      {:ok, candidate} =
+        compile([revoke("en"), revoke("fr")],
+          attestations: %{"OFF-1/AC-4" => %{"by" => "qa"}},
+          judge: judge(settings: [band_table: table])
+        )
+
+      assert {:ok, %{"certifiable" => true}} = Gate.check(candidate)
+
+      {:ok, candidate} =
+        compile([revoke("en"), revoke("fr")], judge: judge(settings: [band_table: table]))
+
+      assert {:blocked, [%{"id" => "OFF-1/AC-4", "verdict" => "insufficient"}]} =
+               Gate.check(candidate)
+
+      assert {:blocked, _} =
+               Gate.check(candidate, %{"OFF-1/AC-4" => %{"by" => "qa", "reason" => " "}})
+
+      assert {:ok, %{"waived" => [%{"id" => "OFF-1/AC-4"}]}} =
+               Gate.check(candidate, %{
+                 "OFF-1/AC-4" => %{"by" => "qa", "reason" => "attested on paper, filed"}
+               })
+    end
+
+    test "refuses a candidate whose content no longer matches its digest" do
+      {:ok, candidate} = compile([revoke("en"), revoke("fr")])
+      json = Candidate.to_json(candidate)
+
+      tampered =
+        Map.update!(json, "criteria", &Enum.map(&1, fn c -> Map.put(c, "verdict", "met") end))
+
+      assert {:error, _} = Gate.check(tampered)
+      assert {:error, _} = Gate.check(Map.put(json, "complete", false))
+      assert :ok = candidate |> Candidate.encode() |> Jason.decode!() |> Candidate.verify()
+    end
+  end
+end

@@ -1,0 +1,24 @@
+defmodule AshAcceptance.Judge.Verdicter do
+  @moduledoc """
+  Stage 4 (verdict): a written reason over the shortlist, figures included,
+  citing only shortlisted atom ids. Also `AshAcceptance.Judge.Component`.
+
+  `verdict/2` gets the request (`AshAcceptance.Cascade.Prompts.verdict/2`):
+  the observation, and the shortlist `[%{id:, text:, image: binary | nil}]`
+  (a figure's image always with its transcription, never alone). An adapter
+  constrains `cited_ids` to an enum of the shortlist's ids. It answers
+  `%{verdict: "supports" | "contradicts" | "insufficient", reason: text,
+  cited_ids: [id]}`. The compiler checks the citations again: one outside the
+  shortlist makes the observation insufficient, whatever the adapter did.
+  """
+
+  @verdicts ~w(supports contradicts insufficient)
+
+  @doc "The verdicts, in order."
+  @spec verdicts() :: [String.t()]
+  def verdicts, do: @verdicts
+
+  @callback verdict(AshAcceptance.Judge.Component.config(), request :: map()) ::
+              {:ok, %{verdict: String.t(), reason: String.t(), cited_ids: [String.t()]}}
+              | {:error, AshAcceptance.Judge.Component.error()}
+end

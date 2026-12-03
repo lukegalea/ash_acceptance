@@ -160,10 +160,118 @@ Writes `.sdlc/acceptance/<ITEM>.yaml` (`item`, and per criterion `id`, `given`,
 reading that format keep working while the DSL is the source. It names no
 journey. `--check` fails when a file differs.
 
-## Not here yet
+## Evidence and verdicts
 
-Evaluating criteria against what journey runs recorded, judged observations and
-certification are not in this package yet.
+`AshAcceptance.Compile.run/4` reads the recorded runs of one source tree
+(`AshJourneys.Manifest`, through `AshAcceptance.Evidence.Run`) and gives every
+criterion a verdict, as one read-only, digested `AshAcceptance.Candidate`:
+
+```elixir
+{:ok, declared} = AshAcceptance.Specs.declared()
+{:ok, journeys} = AshJourneys.Lock.declared()
+runs = for dir <- run_dirs, do: elem(AshAcceptance.Evidence.Run.from_dir(dir), 1)
+
+AshAcceptance.Compile.run(declared, journeys, runs,
+  tree: %{commit: commit_sha, id: tree_sha},
+  judge: AshAcceptance.Judge.load!(),
+  world: MyApp.Acceptance.EvidenceWorld,
+  attestations: %{"OFF-1/AC-4" => %{"by" => "qa"}}
+)
+#=> {:ok, %AshAcceptance.Candidate{}} | {:error, %AshAcceptance.Judge.Stop{}}
+```
+
+1. **Collect** (`AshAcceptance.Evidence.Collect`). Only runs that are evidence
+   count: captured, of this tree, clean, a first attempt with no flaky step,
+   of a journey declared at the version and hash it ran. Every other run is
+   listed in `excluded` with its reasons. The steps of a used run become
+   addressed atoms (`AshAcceptance.Evidence.Atom`: run, journey, locale,
+   attempt, step, key), each with a digest.
+2. **Facts** (`AshAcceptance.Compile.facts/4`, pure). `rows`, `cell`, `text`,
+   `untranslated`, `lands_on` and `record` are evaluated over the step each
+   block reads, into ash_rules facts `in`, `out` or `unknown`
+   (`AshAcceptance.Evidence.Observe`; `AshAcceptance.Rules` partitions them
+   with ash_rules when it is a dependency). A row absent from a snapshot that
+   may be paginated is `unknown`, not `out`. `untranslated` compares what a
+   reader hears with the gettext catalogs' msgids, not a model. It is also
+   evaluated on every other evidence step of the criterion's surfaces in its
+   locales: a run of any journey that shows untranslated text there
+   contradicts the criterion. The same runs give the same facts, byte for byte.
+3. **Judge** (`AshAcceptance.Cascade`). These are asked over the atoms that
+   stage 0 matched by locale and step, never by a model:
+   * each `judged` observation, per locale;
+   * a contradiction search, per locale;
+   * each prose criterion.
+
+   The judge runs recall (BM25 fused with embeddings), then rerank, then a
+   decision per atom (text only, used only to drop what is irrelevant at 0.85 or
+   more), then a written verdict over a shortlist. The verdict reads figures
+   with their transcription, and its citations are constrained to the
+   shortlist. A citation outside the shortlist makes the result
+   `insufficient`. Every decision and verdict is written to the ledger
+   (`AshAcceptance.Ledger`, over ash_judgments in the host) before it is used.
+   **Every judged result is `review`** until a person certifies a band table
+   (`AshAcceptance.Bands`). A prose criterion is always `review`.
+4. **Verdict** (`AshAcceptance.Verdict`): `met`, `not_met`, `insufficient`,
+   `review`, `attested`, `unreachable` or `retired`. `not_met` outranks
+   `insufficient`, which outranks `review`, which outranks `met`. A
+   contradiction in any first-attempt run dominates, and unknown is never a
+   pass.
+
+`AshAcceptance.Gate.check/2` reads a candidate and nothing else. It calls no
+model and no network. `insufficient` passes only with a written waiver.
+`plan --check` and the lock call nothing either.
+
+### The judge is configured per host
+
+```elixir
+# config/runtime.exs of one host
+config :ash_acceptance, :judge,
+  embedder: {AshAcceptance.Adapters.Voyage, model: "voyage-4", api_key_env: "VOYAGE_API_KEY", zero_day_retention: true},
+  reranker: {AshAcceptance.Adapters.Voyage, model: "rerank-2.5", api_key_env: "VOYAGE_API_KEY", zero_day_retention: true},
+  decider: {AshAcceptance.Adapters.Splash, base_url_env: "JUDGE_BASE_URL", model_env: "JUDGE_MODEL"},
+  verdicter: {AshAcceptance.Adapters.Splash, base_url_env: "JUDGE_BASE_URL", model_env: "JUDGE_MODEL"},
+  ledger: {MyApp.Acceptance.JudgmentLedger, []}
+```
+
+| Adapter | Implements | Wire |
+|---|---|---|
+| `Splash` | decider, verdicter | `/v1/judgments`: decision-mode option probabilities, text only. `/v1/chat/completions`: a `json_schema` verdict, with images |
+| `Vllm` | decider, verdicter | `/v1/chat/completions` with top-20 logprobs, renormalised over the option letters, criterion first. The same verdict |
+| `Voyage` | embedder, reranker | `/v1/embeddings` and `/v1/rerank` |
+
+A host writes its own module for any behaviour these do not cover:
+`AshAcceptance.Judge.Embedder`, `Reranker`, `Decider`, `Verdicter`, plus
+`AshAcceptance.Judge.Component` and `AshAcceptance.Ledger`.
+
+A judge that is unavailable is a hard stop: `AshAcceptance.Judge.Stop`
+names the stage and the reason, and no candidate is written. The judge is
+unavailable when:
+
+* it is not configured, or an environment variable is missing;
+* Voyage is configured without `zero_day_retention: true` (`Judge.load!/1`
+  stops the host from booting);
+* an endpoint is down or times out;
+* a pinned model digest differs, or cannot be read;
+* the canary answers wrongly;
+* the ledger fails.
+
+Nothing falls back.
+
+**Data stays with its host.** The package names no endpoint. Each host's
+configuration sends that host's evidence only to the inference it names:
+
+* ash_enterprise's evidence goes only to its homelab endpoints, and never to
+  the other host's cloud GPUs (RunPod);
+* the other host's evidence goes only to its own cloud GPUs, and is never
+  routed to the homelab.
+
+Voyage receives the claim and the text of the atoms that stage 0 matched. It
+never receives a manifest or a figure's image.
+
+CI runs every test with stubbed components. A live smoke test of the Splash
+adapter is tagged `:live` and is excluded by default. Run it by hand, with the
+endpoint's environment variables set:
+`mix test --only live test/live`.
 
 ## Install
 

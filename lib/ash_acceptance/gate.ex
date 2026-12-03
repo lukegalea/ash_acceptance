@@ -29,31 +29,46 @@ defmodule AshAcceptance.Gate do
 
   def check(%{} = json, waivers) do
     with :ok <- Candidate.verify(json) do
-      {blocking, waived} =
-        Enum.reduce(json["criteria"], {[], []}, fn c, {blocking, waived} ->
-          case {c["verdict"], waiver(waivers, c["id"])} do
-            {v, _} when v in ["met", "attested", "retired"] ->
-              {blocking, waived}
+      case assess(json["criteria"], waivers) do
+        {[], waived} ->
+          {:ok, %{"certifiable" => true, "digest" => json["digest"], "waived" => waived}}
 
-            {"insufficient", {:ok, w}} ->
-              {blocking, waived ++ [%{"id" => c["id"], "waiver" => w}]}
-
-            {v, _} ->
-              {blocking ++ [%{"id" => c["id"], "verdict" => v, "reasons" => c["reasons"]}],
-               waived}
-          end
-        end)
-
-      if blocking == [],
-        do: {:ok, %{"certifiable" => true, "digest" => json["digest"], "waived" => waived}},
-        else: {:blocked, blocking}
+        {blocking, _waived} ->
+          {:blocked, blocking}
+      end
     end
   end
 
+  @doc """
+  The pass rule over criteria (each with an `"id"`, a `"verdict"` and its
+  `"reasons"`), as `check/2` applies it to a candidate's: `{blocking, waived}`.
+  `AshAcceptance.Certification` applies it to the verdicts a person's
+  decisions leave.
+  """
+  @spec assess([map()], map()) :: {[map()], [map()]}
+  def assess(criteria, waivers) do
+    Enum.reduce(criteria, {[], []}, fn c, {blocking, waived} ->
+      case {c["verdict"], waiver(waivers, c["id"])} do
+        {v, _} when v in ["met", "attested", "retired"] ->
+          {blocking, waived}
+
+        {"insufficient", {:ok, w}} ->
+          {blocking, waived ++ [%{"id" => c["id"], "waiver" => w}]}
+
+        {v, _} ->
+          {blocking ++ [%{"id" => c["id"], "verdict" => v, "reasons" => c["reasons"]}], waived}
+      end
+    end)
+  end
+
+  @doc "Whether `reason` is a written reason: text that is not blank."
+  @spec written?(term()) :: boolean()
+  def written?(reason), do: is_binary(reason) and String.trim(reason) != ""
+
   defp waiver(waivers, id) do
     case Map.get(waivers, id) do
-      %{"reason" => reason} = w when is_binary(reason) ->
-        if String.trim(reason) != "", do: {:ok, w}, else: :none
+      %{"reason" => reason} = w ->
+        if written?(reason), do: {:ok, w}, else: :none
 
       _ ->
         :none

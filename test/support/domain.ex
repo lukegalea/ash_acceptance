@@ -4,5 +4,6 @@ defmodule AshAcceptance.Test.Domain do
 
   resources do
     resource AshAcceptance.Test.Member
+    resource AshAcceptance.Test.Asset
   end
 end

@@ -22,15 +22,23 @@ defmodule AshAcceptance.Vocabulary do
 
   # How each interaction ash_journeys knows today names its target in the journey
   # IR. A kind that is not here is matched by surface plus any of these fields.
+  # `back` steps a wizard form back, or goes back in the browser's history through
+  # an anchor, so either field names its target.
   @target_field %{
     open: nil,
     row_action: "id",
     fill: "form",
     next_step: "form",
-    back: "form",
+    back: ["form", "anchor"],
     submit: "form",
     open_row: "table",
-    search: "table"
+    search: "table",
+    primary_action: "anchor",
+    reveal: "anchor",
+    select_card: "anchor",
+    tab: "anchor",
+    sort: "anchor",
+    page: "anchor"
   }
 
   @doc "The interaction kinds a journey step can perform."
@@ -45,15 +53,17 @@ defmodule AshAcceptance.Vocabulary do
 
   @doc """
   The IR field a journey node of interaction `kind` names its target in (`"id"`,
-  `"form"`, `"table"`), `nil` for `:open` (its target is the surface), or
+  `"form"`, `"table"`, `"anchor"`), the fields it may name it in (`back`: a wizard
+  form, or a history anchor), `nil` for `:open` (its target is the surface), or
   `:unknown` for a kind this package has no shape for yet.
   """
-  @spec target_field(atom()) :: String.t() | nil | :unknown
+  @spec target_field(atom()) :: String.t() | [String.t()] | nil | :unknown
   def target_field(kind), do: Map.get(@target_field, kind, :unknown)
 
   @doc "The IR fields an interaction may name its target in, for kinds of unknown shape."
   @spec target_fields() :: [String.t()]
-  def target_fields, do: @target_field |> Map.values() |> Enum.reject(&is_nil/1) |> Enum.uniq()
+  def target_fields,
+    do: @target_field |> Map.values() |> List.flatten() |> Enum.reject(&is_nil/1) |> Enum.uniq()
 
   defp journey_entity do
     AshJourneys.Dsl.sections()
@@ -159,6 +169,11 @@ defmodule AshAcceptance.Vocabulary do
     * `row_action: {surface, id}`: the surface's manifest has the row action;
     * `fill`, `next_step`, `back`, `submit: {surface, form}`: it has the form;
     * `open_row`, `search: {surface, table}`: it has the table;
+    * `primary_action`, `reveal`, `select_card`, `tab`, `sort`, `page:
+      {surface, anchor}`: it has the anchor, of the kind the step needs
+      (`AshJourneys.Dsl.anchored_kinds/0`);
+    * `back: {surface, id}`: it has the form, or (in the browser's history, where
+      `surface` is the one the persona goes back to) the history anchor;
     * any other kind journeys know, `{surface, id}`: the surface exists (its id is
       checked once this package knows the kind's shape).
   """
@@ -171,6 +186,8 @@ defmodule AshAcceptance.Vocabulary do
         "id" -> on_manifest(registry, surface, &SurfaceLookup.row_action(&1, id, surface))
         "form" -> on_manifest(registry, surface, &SurfaceLookup.form(&1, id, surface))
         "table" -> on_manifest(registry, surface, &SurfaceLookup.table(&1, id, surface))
+        "anchor" -> on_manifest(registry, surface, &anchor(&1, id, kind, surface))
+        ["form", "anchor"] -> on_manifest(registry, surface, &form_or_history(&1, id, surface))
         _unknown -> {:ok, surface}
       end
     end
@@ -211,6 +228,22 @@ defmodule AshAcceptance.Vocabulary do
 
       column ->
         {:ok, column}
+    end
+  end
+
+  defp anchor(manifest, id, kind, surface) do
+    SurfaceLookup.anchor(
+      manifest,
+      id,
+      Map.fetch!(AshJourneys.Dsl.anchored_kinds(), kind),
+      surface
+    )
+  end
+
+  defp form_or_history(manifest, id, surface) do
+    with {:error, form} <- SurfaceLookup.form(manifest, id, surface),
+         {:error, history} <- anchor(manifest, id, :back, surface) do
+      {:error, "#{form}; and #{history}"}
     end
   end
 

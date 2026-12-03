@@ -202,8 +202,13 @@ defmodule AshAcceptance.Plan do
   """
   @spec performs?(map(), map()) :: boolean()
   def performs?(node, %{"type" => type, "surface" => surface, "target" => target}) do
-    node["type"] == type and node["surface"] == surface and target?(node, type, target)
+    node["type"] == type and acts_on(node) == surface and target?(node, type, target)
   end
+
+  # A back in the browser's history acts through the history anchor of the surface
+  # it goes back to (`Vocabulary.target/3` checks it there).
+  defp acts_on(%{"type" => "back", "to" => to}), do: to
+  defp acts_on(node), do: node["surface"]
 
   defp target?(_node, _type, nil), do: true
 
@@ -211,6 +216,7 @@ defmodule AshAcceptance.Plan do
     case type |> String.to_existing_atom() |> Vocabulary.target_field() do
       :unknown -> Enum.any?(Vocabulary.target_fields(), &(node[&1] == target))
       nil -> true
+      fields when is_list(fields) -> Enum.any?(fields, &(node[&1] == target))
       field -> node[field] == target
     end
   end

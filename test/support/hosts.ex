@@ -4,6 +4,7 @@ defmodule AshAcceptance.Test.Surfaces do
 
   @impl true
   def surface(:people), do: %{ui: AshAcceptance.Test.Member}
+  def surface(:assets), do: %{ui: AshAcceptance.Test.Asset}
   def surface(:home), do: %{ui: nil}
   def surface(:sign_in), do: %{ui: nil}
   def surface(_id), do: nil

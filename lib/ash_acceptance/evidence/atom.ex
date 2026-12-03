@@ -164,9 +164,18 @@ defmodule AshAcceptance.Evidence.Atom do
     })
   end
 
-  defp digest(atom) do
-    atom
-    |> to_json()
+  defp digest(atom), do: atom |> to_json() |> json_digest()
+
+  @doc """
+  The digest an atom's JSON data (`to_json/1`, or the same data read back from
+  storage) hashes to: its address, kind, text, value and figure, without its id
+  and digest. An atom whose stored `"digest"` differs from this was changed.
+  """
+  @spec json_digest(map()) :: String.t()
+  def json_digest(%{} = json) do
+    json
+    |> Jason.encode!()
+    |> Jason.decode!()
     |> Map.drop(["digest", "id"])
     |> AshJourneys.Ir.canonical_json()
     |> sha256()

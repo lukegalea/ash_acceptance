@@ -4,6 +4,18 @@
 
 First version.
 
+- Certifying a candidate:
+  - `AshAcceptance.Candidate` is format 2: it carries the atoms its criteria
+    cite (`atoms`), and `verify/1` checks each atom's digest and every
+    criterion's evidence against them. `Candidate.evidence/1` is new.
+    `Evidence.Atom.json_digest/1` is new; an atom's digest is unchanged.
+  - `AshAcceptance.Review`: review items, decisions and effective verdicts.
+  - `AshAcceptance.Certification`: waivers, two-person signing, state, the
+    in-toto statement (a SLSA Verification Summary) and its verifier, and the
+    release gate.
+  - `AshAcceptance.Gate.assess/2` and `Gate.written?/1` are new; `check/2` is
+    unchanged.
+
 - The evidence compiler (`AshAcceptance.Compile`):
   - `Evidence.Collect`, `Evidence.Atom` and `Evidence.Run` read the runs of
     one tree and turn them into addressed atoms;

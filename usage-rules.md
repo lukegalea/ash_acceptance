@@ -47,5 +47,14 @@
 - `AshAcceptance.Gate.check/2` reads a candidate only. Waive an `insufficient`
   criterion only with a written reason. `review`, `not_met` and `unreachable`
   cannot be waived.
+- Certify through `AshAcceptance.Review` and `AshAcceptance.Certification`,
+  never by editing a candidate's verdicts. Store decisions, waivers and
+  signatures as the host's own rows, and call `check_decision/3`,
+  `check_waiver/3` and `check_signature/3` before writing each; pass `qa?:` from
+  the host's own role model. Never let a decision or waiver be written after the
+  first signature, and never re-sign to "fix" an `invalidated` certification:
+  compile a new candidate.
+- A deploy asks `AshAcceptance.Certification.gate/3` for exactly its tree. Pass
+  `nil` when no certification exists: the gate fails closed.
 - No product nouns in this package: it is generic. Product criteria, wording and
   data live in the product's own repository.

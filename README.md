@@ -221,6 +221,50 @@ AshAcceptance.Compile.run(declared, journeys, runs,
 model and no network. `insufficient` passes only with a written waiver.
 `plan --check` and the lock call nothing either.
 
+The candidate (format 2) carries every atom its criteria cite (`atoms`, each with
+its address, text, figure file and digest), and `Candidate.verify/1` refuses one
+whose atoms, or whose evidence digests, do not match.
+
+## Certifying a candidate
+
+A person reviews, decides, waives and signs; the host stores the rows and
+decides who may act. The package holds the rules, as pure functions over the
+candidate's JSON data and the rows the host passes in.
+
+* **Review items** (`AshAcceptance.Review.items/1`): every model answer no
+  certified band admitted, with the claim, the model's verdict and written
+  reason, the cited and shortlisted atoms and their digests, and the item's own
+  digest. Ids are stable (`"R"` and 12 hex digits).
+* **Decisions** (`Review.check_decision/3`): a QA person answers an item
+  `supports`, `contradicts` or `insufficient`, bound to the item's digest and to
+  the candidate and tree they were shown. A stale decision, one on other
+  evidence, or one after signing started is refused. `Review.effective/2`
+  applies them: a model's `supports` is never `met` without a decision, and a
+  decision never lifts `not_met`.
+* **Waivers** (`Certification.check_waiver/3`): only an `insufficient`
+  criterion, with a written reason. `not_met` can never be waived.
+* **Signatures** (`Certification.check_signature/3`): two distinct QA people,
+  neither the person who triggered the run, on a candidate whose effective
+  verdicts pass with its waivers and whose every review item is decided. Each
+  signature binds `Certification.signing_digest/3`: the candidate's digest
+  (every verdict, evidence digest and model, prompt and band-table version), its
+  tree, and every decision and waiver. Any change after the first signature
+  leaves the signatures not matching, and the certification `invalidated`.
+* **State** (`Certification.status/2`): `in_review`, `signing`, `signed`,
+  `expired`, `revoked` or `invalidated`.
+* **The statement** (`Certification.statement/2`): an in-toto Statement v1 with
+  a SLSA Verification Summary predicate over the tree, naming the candidate and
+  run manifests as input attestations, and a `certification` extension with the
+  approvers, the author, each waiver (criterion, reason, by), each decision,
+  every criterion's verdict, every evidence digest, and the model, prompt and
+  band-table versions. `Certification.verify_statement/3` checks it against the
+  stored candidate, decisions, waivers and signatures (and the stored run
+  manifests, when given). It is an export of the recorded approvals, not a
+  cryptographic signature.
+* **The release gate** (`Certification.gate/3`): a deploy of tree T passes only
+  on a signed, unexpired, unrevoked certification of exactly T whose statement
+  verifies. No certification is a refusal.
+
 ### The judge is configured per host
 
 ```elixir

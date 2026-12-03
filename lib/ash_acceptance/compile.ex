@@ -236,13 +236,16 @@ defmodule AshAcceptance.Compile do
 
       with {:ok, observed} <- judge_criteria(judge, declared, facts, collected, ctx, opts),
            {:ok, prose} <- judge_prose(judge, prose, collected, ctx) do
+        criteria = observed ++ prose
+
         {:ok,
          Candidate.build(%{
            tree: ctx.tree,
-           criteria: observed ++ prose,
+           criteria: criteria,
            runs: collected.used,
            excluded: collected.excluded,
-           versions: versions(judge)
+           versions: versions(judge),
+           atoms: evidence_atoms(criteria, collected)
          })}
       end
     end
@@ -487,6 +490,14 @@ defmodule AshAcceptance.Compile do
           {:halt, error}
       end
     end)
+  end
+
+  # Every atom some criterion's evidence names, as JSON data.
+  defp evidence_atoms(criteria, collected) do
+    for c <- criteria,
+        {id, _digest} <- c["evidence"] || %{},
+        into: %{},
+        do: {id, AshAcceptance.Evidence.Atom.to_json(collected.atoms[id])}
   end
 
   # The digest of every atom a criterion's facts read or its judgments shortlisted.

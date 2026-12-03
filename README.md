@@ -129,9 +129,9 @@ they ran out), `attested` or `retired`. `--check` fails on `unreachable` and
 `partial`. `--json` writes the report as JSON: the list of criteria no journey
 can yet evidence.
 
-Until ash_journeys declares a journey `purpose`, every journey may evidence
-acceptance; afterwards only journeys whose purposes include `:acceptance` do
-(`AshAcceptance.Journeys`). Journeys declare no stacks yet, so a criterion with
+Only journeys whose purposes include `:acceptance` may evidence a criterion
+(`AshAcceptance.Journeys`, reading `AshJourneys.Purpose`); a journey that declares
+no purpose is a documentation journey only, and is not a candidate. Journeys declare no stacks yet, so a criterion with
 `across stacks:` reports every stack missing.
 
 ## The lock

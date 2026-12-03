@@ -4,6 +4,12 @@
 
 First version.
 
+- Journeys are chosen by purpose: only a journey whose purposes include
+  `:acceptance` (`AshJourneys.Purpose`) may evidence a criterion.
+  `AshAcceptance.Vocabulary.journey_purpose?/0`, `Journeys.eligible?/2` and
+  `Journeys.eligibility/1`, which let every journey through until ash_journeys had
+  purposes, are removed.
+
 - `AshAcceptance.Spec`: items and criteria (`id`, `version`, `risk`, `wording`,
   `as`, `given`, `act`, `locale`, `across`, `observe`, `attested`, `retired`),
   with the observations `rows`, `cell`, `text`, `untranslated`, `lands_on`,

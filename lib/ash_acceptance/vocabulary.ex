@@ -55,13 +55,6 @@ defmodule AshAcceptance.Vocabulary do
   @spec target_fields() :: [String.t()]
   def target_fields, do: @target_field |> Map.values() |> Enum.reject(&is_nil/1) |> Enum.uniq()
 
-  @doc """
-  Whether ash_journeys' journey entity declares a `purpose` option (P6-J1). Until it
-  does, every journey is eligible to evidence a criterion (`AshAcceptance.Journeys`).
-  """
-  @spec journey_purpose?() :: boolean()
-  def journey_purpose?, do: Keyword.has_key?(journey_entity().schema, :purpose)
-
   defp journey_entity do
     AshJourneys.Dsl.sections()
     |> Enum.find(&(&1.name == :journeys))

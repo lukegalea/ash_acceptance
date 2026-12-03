@@ -1,7 +1,8 @@
 defmodule AshAcceptance.Test.Journeys do
   @moduledoc """
   Fixture: the journeys the plan matches criteria against. They name no
-  criterion.
+  criterion, and each has `:acceptance` among its purposes, so each may evidence
+  one.
   """
 
   use AshJourneys.Journeys,
@@ -11,6 +12,7 @@ defmodule AshAcceptance.Test.Journeys do
 
   journey :revoke_a_leavers_access do
     version 1
+    purpose [:docs, :acceptance]
     kind :how_to
     title "Revoke a leaver's access"
     goal "Their sign-in stops working."
@@ -43,6 +45,7 @@ defmodule AshAcceptance.Test.Journeys do
 
   journey :add_a_person do
     version 1
+    purpose [:docs, :acceptance, :regression]
     kind :tutorial
     title "Add a person"
     goal "They are listed."

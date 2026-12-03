@@ -227,19 +227,55 @@ defmodule AshAcceptance.PlanTest do
     assert %{"status" => "unreachable", "missing" => [%{"dimension" => "purpose"}]} = only(report)
   end
 
-  describe "journey eligibility (until ash_journeys declares a purpose)" do
-    test "today every journey is eligible, and the report says why" do
-      refute AshAcceptance.Vocabulary.journey_purpose?()
-      assert Journeys.eligible?(%{})
-      assert Journeys.eligibility() =~ "declares no journey purpose yet"
+  describe "journey eligibility: only journeys with acceptance among their purposes" do
+    test "read from the journeys' IR" do
+      {:ok, declared} = AshJourneys.Lock.declared([AshAcceptance.Test.PurposeJourneys])
+      eligible = for {id, %{ir: ir}} <- declared, Journeys.eligible?(ir), do: id
+
+      assert eligible == ["see_people_for_acceptance"]
+      assert Journeys.eligibility() == "journeys whose purposes include acceptance"
+
+      for {_id, %{ir: ir}} <- AshAcceptance.Test.Journeys |> List.wrap() |> declared!(),
+          do: assert(Journeys.eligible?(ir))
     end
 
-    test "once purpose exists, only journeys with acceptance among their purposes are" do
-      assert Journeys.eligible?(%{"purpose" => ["acceptance", "regression"]}, true)
-      refute Journeys.eligible?(%{"purpose" => ["docs"]}, true)
-      # The default, [:docs], is left out of the journey IR.
-      refute Journeys.eligible?(%{}, true)
+    test "the default purpose, [:docs], left out of the IR, is not eligible" do
+      refute Journeys.eligible?(%{})
+      refute Journeys.eligible?(%{"purpose" => ["docs", "regression"]})
+      assert Journeys.eligible?(%{"purpose" => ["docs", "acceptance", "regression"]})
     end
+
+    test "a purpose this version of ash_journeys does not know is an error, never eligible" do
+      assert_raise ArgumentError, fn -> Journeys.eligible?(%{"purpose" => ["marketing"]}) end
+      assert_raise ArgumentError, fn -> Journeys.eligible?(%{"purpose" => "acceptance"}) end
+    end
+
+    test "a criterion only a journey without acceptance could evidence is unreachable at purpose" do
+      body =
+        criterion(
+          ~s|as :tenant_admin\nact open: :people\nobserve do\n  rows table: "people"\nend|
+        )
+
+      {:ok, docs_and_regression} = AshJourneys.Lock.declared([AshAcceptance.Test.PurposeJourneys])
+      without_acceptance = Map.delete(docs_and_regression, "see_people_for_acceptance")
+
+      assert %{"status" => "unreachable", "missing" => [%{"dimension" => "purpose"}]} =
+               only(plan(body, journeys: without_acceptance))
+
+      report = plan(body, journeys: docs_and_regression)
+      assert %{"status" => "reachable", "candidates" => candidates} = only(report)
+
+      assert Enum.map(candidates, & &1["journey"]) |> Enum.uniq() == [
+               "see_people_for_acceptance"
+             ]
+
+      assert report["journeys"] == %{"declared" => 3, "eligible" => 1}
+    end
+  end
+
+  defp declared!(modules) do
+    {:ok, declared} = AshJourneys.Lock.declared(modules)
+    declared
   end
 
   test "the report is JSON and reads back" do

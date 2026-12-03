@@ -29,5 +29,23 @@
   journey, never by weakening the criterion without a version bump.
 - Compile with `--warnings-as-errors`: references the host does not declare are
   Spark verifier errors, reported as warnings otherwise.
+- Compile evidence with `AshAcceptance.Compile.run/4`, never by reading
+  manifests yourself. Pass `tree:` (full SHAs), a loaded judge, and an
+  `AshAcceptance.Evidence.World` that places fixtures in the evidence. Without
+  a world, every fixture is unknown, so the verdict is `insufficient`, never
+  `met`.
+- Treat `AshAcceptance.Judge.Stop` as final. Do not catch it to retry with
+  another model, lexical-only recall or a partial candidate. Fix the
+  configuration or the endpoint and compile again.
+- Configure the judge per host in `config/runtime.exs`, naming environment
+  variables, never values. Send a host's evidence only to the endpoints that
+  host may use. Voyage needs `zero_day_retention: true`, and only once the
+  organisation has it enabled.
+- A judged result is `review` until a person certifies a band table
+  (`AshAcceptance.Bands`). Do not lower `drop_at` or invent a band table to
+  turn `review` into `met`.
+- `AshAcceptance.Gate.check/2` reads a candidate only. Waive an `insufficient`
+  criterion only with a written reason. `review`, `not_met` and `unreachable`
+  cannot be waived.
 - No product nouns in this package: it is generic. Product criteria, wording and
   data live in the product's own repository.

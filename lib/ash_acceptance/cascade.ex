@@ -1,0 +1,508 @@
+defmodule AshAcceptance.Cascade do
+  @moduledoc """
+  The decision cascade: how a judged observation, a criterion's contradiction
+  search, or a prose criterion is matched to the atoms its runs recorded.
+
+  | Stage | What | Who |
+  |---|---|---|
+  | 0 filter | the atoms whose run, locale, step, persona and surface fit; locale and step are decided here, never by a model | the caller (`AshAcceptance.Compile`), deterministic |
+  | 1 recall | the top `recall_k` atoms: BM25 and embedding cosine, fused | `AshAcceptance.Cascade.Lexical` and the `Embedder` |
+  | 2 rerank | order them; keep `decide_k` | the `Reranker` |
+  | 3 decide | one supports / contradicts / irrelevant answer per atom, with probabilities; an `irrelevant` at `drop_at` or more is dropped | the `Decider`, text only |
+  | 4 verdict | a written reason over the shortlist (`shortlist_k`), figures with their transcription, citing shortlisted ids only | the `Verdicter` |
+
+  Every stage-3 decision and the stage-4 verdict is written to the ledger
+  (`AshAcceptance.Ledger`) before it is used. The verdict is banded
+  (`AshAcceptance.Bands`): with no certified band table, it is `review`.
+
+  A citation outside the shortlist, or a `supports` / `contradicts` citing
+  nothing, makes the result `insufficient`, whatever the model said. A
+  contradiction search runs stage 4 only when stage 3 kept an atom it answered
+  `contradicts`; else it found none (`"none"`).
+
+  Any component that fails stops the compile (`AshAcceptance.Judge.Stop`):
+  there is no lexical-only recall, no unranked shortlist, no fallback model.
+  """
+
+  alias AshAcceptance.{Bands, Judge}
+  alias AshAcceptance.Cascade.{Lexical, Prompts}
+  alias AshAcceptance.Evidence.Atom, as: EvAtom
+  alias AshAcceptance.Judge.{Decider, Stop, Verdicter}
+
+  @typedoc "What one cascade is asked."
+  @type query :: %{
+          required(:kind) => :judged | :contradiction | :prose,
+          required(:criterion) => String.t(),
+          required(:version) => pos_integer(),
+          required(:observation) => String.t(),
+          required(:claim) => String.t(),
+          optional(:locale) => String.t() | nil
+        }
+
+  @doc """
+  Runs stages 1 to 4 for `query` over the stage-0 `atoms`. `ctx`: `tree`
+  (JSON data), `figure` (`fn atom -> {:ok, bytes} | {:error, _}`), and
+  `never_admit` (a prose criterion's results are never admitted).
+  """
+  @spec run(Judge.t(), query(), [EvAtom.t()], map()) :: {:ok, map()} | {:error, Stop.t()}
+  def run(%Judge{} = judge, query, atoms, ctx) do
+    atoms = atoms |> Enum.reject(&(&1.text == "")) |> Enum.sort_by(& &1.id)
+    base = base(query, atoms)
+
+    if atoms == [] do
+      {:ok, finish(base, none_or_insufficient(query, "no evidence atom passed stage 0"))}
+    else
+      with {:ok, recalled} <- recall(judge, query.claim, atoms),
+           {:ok, ranked} <- rerank(judge, query.claim, recalled),
+           {:ok, decisions} <- decide(judge, query, ranked, ctx) do
+        kept = Enum.filter(ranked, &(decisions[&1.id].band == "kept"))
+
+        base =
+          Map.merge(base, %{
+            "recalled" => Enum.map(recalled, & &1.id),
+            "reranked" => Enum.map(ranked, & &1.id),
+            "decisions" => decisions_json(ranked, decisions),
+            "dropped" => for(a <- ranked, decisions[a.id].band == "dropped", do: a.id)
+          })
+
+        cond do
+          query.kind == :contradiction and
+              not Enum.any?(kept, &(decisions[&1.id].answer == "contradicts")) ->
+            {:ok,
+             finish(base, %{
+               "verdict" => "none",
+               "reason" => "stage 3 found no atom that contradicts it"
+             })}
+
+          kept == [] ->
+            {:ok,
+             finish(base, none_or_insufficient(query, "stage 3 dropped every atom as irrelevant"))}
+
+          true ->
+            shortlist = shortlist(judge, query, kept, decisions)
+            verdict(judge, query, shortlist, decisions, base, ctx)
+        end
+      end
+    end
+  end
+
+  defp base(query, atoms) do
+    %{
+      "kind" => Atom.to_string(query.kind),
+      "criterion" => query.criterion,
+      "observation" => query.observation,
+      "locale" => query[:locale],
+      "claim" => query.claim,
+      "stage0" => Enum.map(atoms, & &1.id),
+      "recalled" => [],
+      "reranked" => [],
+      "decisions" => [],
+      "dropped" => [],
+      "shortlist" => [],
+      "cited" => [],
+      "reason" => nil,
+      "model_verdict" => nil,
+      "citation_error" => nil,
+      "band" => nil,
+      "band_table_version" => nil
+    }
+  end
+
+  defp none_or_insufficient(%{kind: :contradiction}, reason),
+    do: %{"verdict" => "none", "reason" => reason}
+
+  defp none_or_insufficient(_query, reason),
+    do: %{"verdict" => "insufficient", "reason" => reason}
+
+  defp finish(base, %{"verdict" => verdict} = result) do
+    band = if verdict in ["none", "insufficient"], do: verdict, else: result["band"]
+    Map.merge(base, Map.put(result, "band", band))
+  end
+
+  # --- stage 1 --------------------------------------------------------------------
+
+  defp recall(judge, claim, atoms) do
+    {module, conf} = Judge.component(judge, :embedder)
+    texts = Enum.map(atoms, & &1.text)
+
+    with {:ok, [query_vector]} <- vectors(judge, fn -> module.embed(conf, [claim], :query) end, 1),
+         {:ok, vectors} <-
+           vectors(judge, fn -> module.embed(conf, texts, :document) end, length(texts)) do
+      indexes =
+        Lexical.fuse(
+          [Lexical.rank(claim, texts), Lexical.cosine_rank(query_vector, vectors)],
+          judge.recall_k
+        )
+
+      {:ok, Enum.map(indexes, &Enum.at(atoms, &1))}
+    end
+  end
+
+  defp vectors(judge, fun, n) do
+    case Judge.call(judge, :embedder, fun) do
+      {:ok, vs} when is_list(vs) and length(vs) == n ->
+        if Enum.all?(vs, &(is_list(&1) and &1 != [] and Enum.all?(&1, fn x -> is_number(x) end))),
+          do: {:ok, vs},
+          else:
+            {:error, Stop.new(:embedder, :bad_response, "an embedding is not a list of numbers")}
+
+      {:ok, vs} ->
+        {:error,
+         Stop.new(
+           :embedder,
+           :bad_response,
+           "expected #{n} embeddings, got #{if is_list(vs), do: length(vs), else: "none"}"
+         )}
+
+      {:error, _} = error ->
+        error
+    end
+  end
+
+  # --- stage 2 --------------------------------------------------------------------
+
+  defp rerank(judge, claim, atoms) do
+    {module, conf} = Judge.component(judge, :reranker)
+    n = length(atoms)
+
+    case Judge.call(judge, :reranker, fn ->
+           module.rerank(conf, claim, Enum.map(atoms, & &1.text), n)
+         end) do
+      {:ok, ranked} when is_list(ranked) ->
+        indexes = for %{index: i} <- ranked, do: i
+
+        if ranked != [] and length(ranked) == length(indexes) and
+             Enum.all?(indexes, &(is_integer(&1) and &1 >= 0 and &1 < n)) and
+             length(Enum.uniq(indexes)) == length(indexes) do
+          {:ok, indexes |> Enum.take(judge.decide_k) |> Enum.map(&Enum.at(atoms, &1))}
+        else
+          {:error,
+           Stop.new(:reranker, :bad_response, "the ranking does not index the documents given")}
+        end
+
+      {:ok, _other} ->
+        {:error, Stop.new(:reranker, :bad_response, "the ranking is not a list")}
+
+      {:error, _} = error ->
+        error
+    end
+  end
+
+  # --- stage 3 --------------------------------------------------------------------
+
+  defp decide(judge, query, atoms, ctx) do
+    {module, conf} = Judge.component(judge, :decider)
+    request = Prompts.decision(query.claim)
+    candidates = Enum.map(atoms, &%{id: &1.id, text: &1.text})
+
+    with {:ok, answers} <-
+           Judge.call(judge, :decider, fn -> module.decide(conf, request, candidates) end),
+         :ok <- valid_decisions(answers, length(atoms)) do
+      decisions =
+        atoms
+        |> Enum.zip(answers)
+        |> Map.new(fn {atom, %{answer: answer, probabilities: p}} ->
+          dropped? = answer == "irrelevant" and (p["irrelevant"] || 0) >= judge.drop_at
+
+          {atom.id,
+           %{answer: answer, probabilities: p, band: if(dropped?, do: "dropped", else: "kept")}}
+        end)
+
+      atoms
+      |> Enum.reduce_while(:ok, fn atom, :ok ->
+        d = decisions[atom.id]
+
+        entry =
+          entry(judge, query, ctx, "decision", [atom], %{
+            "value" => d.answer,
+            "probabilities" => d.probabilities,
+            "confidence" => d.probabilities[d.answer],
+            "band" => d.band,
+            "profile" => "decision",
+            "identity" => judge.identities[:decider]
+          })
+
+        case record(judge, entry) do
+          :ok -> {:cont, :ok}
+          error -> {:halt, error}
+        end
+      end)
+      |> case do
+        :ok -> {:ok, decisions}
+        error -> error
+      end
+    end
+  end
+
+  defp valid_decisions(answers, n) when is_list(answers) and length(answers) == n do
+    if Enum.all?(answers, &valid_decision?/1),
+      do: :ok,
+      else:
+        {:error,
+         Stop.new(
+           :decider,
+           :bad_response,
+           "a decision is not one of #{inspect(Decider.options())} with probabilities summing to 1"
+         )}
+  end
+
+  defp valid_decisions(_answers, n),
+    do: {:error, Stop.new(:decider, :bad_response, "expected #{n} decisions")}
+
+  defp valid_decision?(%{answer: answer, probabilities: %{} = p}) do
+    answer in Decider.options() and Enum.all?(Map.keys(p), &(&1 in Decider.options())) and
+      Enum.all?(Map.values(p), &(is_number(&1) and &1 >= 0 and &1 <= 1)) and
+      abs(Enum.sum(Map.values(p)) - 1) < 0.01
+  end
+
+  defp valid_decision?(_), do: false
+
+  defp decisions_json(atoms, decisions) do
+    for a <- atoms do
+      d = decisions[a.id]
+
+      %{
+        "atom" => a.id,
+        "answer" => d.answer,
+        "probabilities" => d.probabilities,
+        "band" => d.band
+      }
+    end
+  end
+
+  # --- stage 4 --------------------------------------------------------------------
+
+  defp shortlist(judge, %{kind: :contradiction}, kept, decisions) do
+    {against, others} = Enum.split_with(kept, &(decisions[&1.id].answer == "contradicts"))
+    Enum.take(against ++ others, judge.shortlist_k)
+  end
+
+  defp shortlist(judge, _query, kept, _decisions), do: Enum.take(kept, judge.shortlist_k)
+
+  defp verdict(judge, query, shortlist, decisions, base, ctx) do
+    {module, conf} = Judge.component(judge, :verdicter)
+    ids = Enum.map(shortlist, & &1.id)
+
+    with {:ok, items} <- shortlist_items(shortlist, ctx),
+         request = Prompts.verdict(query.claim, items),
+         {:ok, answer} <- Judge.call(judge, :verdicter, fn -> module.verdict(conf, request) end),
+         {:ok, answer} <- valid_verdict(answer) do
+      outside = Enum.reject(answer.cited_ids, &(&1 in ids))
+
+      {verdict, citation_error} =
+        cond do
+          outside != [] ->
+            {"insufficient", "cited #{inspect(outside)}, outside the shortlist"}
+
+          answer.verdict in ["supports", "contradicts"] and answer.cited_ids == [] ->
+            {"insufficient", "a #{answer.verdict} verdict that cites no atom"}
+
+          true ->
+            {answer.verdict, nil}
+        end
+
+      decided = Map.new(decisions, fn {id, d} -> {id, d} end)
+
+      {band, table_version} =
+        Bands.band(verdict, answer.cited_ids, decided, judge.band_table,
+          never_admit: ctx[:never_admit] || false
+        )
+
+      result = %{
+        "verdict" => verdict,
+        "model_verdict" => answer.verdict,
+        "reason" => answer.reason,
+        "cited" => answer.cited_ids,
+        "citation_error" => citation_error,
+        "shortlist" => ids,
+        "band" => Atom.to_string(band),
+        "band_table_version" => table_version
+      }
+
+      entry =
+        entry(judge, query, ctx, "verdict", shortlist, %{
+          "value" => verdict,
+          "reason" => answer.reason,
+          "cited_ids" => answer.cited_ids,
+          "band" => Atom.to_string(band),
+          "band_table_version" => table_version,
+          "profile" => "generative",
+          "identity" => judge.identities[:verdicter]
+        })
+
+      with :ok <- record(judge, entry), do: {:ok, Map.merge(base, result)}
+    end
+  end
+
+  defp shortlist_items(shortlist, ctx) do
+    Enum.reduce_while(shortlist, {:ok, []}, fn atom, {:ok, acc} ->
+      item = %{id: atom.id, text: atom.text, kind: Atom.to_string(atom.kind), image: nil}
+
+      case atom.kind do
+        :figure ->
+          case ctx.figure.(atom) do
+            {:ok, bytes} when is_binary(bytes) ->
+              if EvAtom.sha256(bytes) == atom.figure.file_sha256,
+                do: {:cont, {:ok, acc ++ [%{item | image: bytes}]}},
+                else:
+                  {:halt,
+                   {:error,
+                    Stop.new(
+                      :verdicter,
+                      :figure_unavailable,
+                      "figure #{atom.figure.file} does not hash to its manifest digest"
+                    )}}
+
+            _ ->
+              {:halt,
+               {:error,
+                Stop.new(
+                  :verdicter,
+                  :figure_unavailable,
+                  "figure #{atom.figure.file} of run #{atom.run} cannot be read"
+                )}}
+          end
+
+        _ ->
+          {:cont, {:ok, acc ++ [item]}}
+      end
+    end)
+  end
+
+  defp valid_verdict(%{verdict: v, reason: r, cited_ids: ids} = answer)
+       when is_binary(r) and is_list(ids) do
+    if v in Verdicter.verdicts() and Enum.all?(ids, &is_binary/1),
+      do: {:ok, answer},
+      else:
+        {:error,
+         Stop.new(
+           :verdicter,
+           :bad_response,
+           "the verdict is not one of #{inspect(Verdicter.verdicts())}"
+         )}
+  end
+
+  defp valid_verdict(_),
+    do:
+      {:error,
+       Stop.new(:verdicter, :bad_response, "the verdict lacks verdict, reason or cited_ids")}
+
+  # --- the ledger -----------------------------------------------------------------
+
+  defp entry(_judge, query, ctx, kind, atoms, fields) do
+    identity = fields["identity"] || %{}
+    question = "ash_acceptance:#{query.criterion}##{query.observation}"
+
+    %{
+      "question_id" => question,
+      "question_hash" => EvAtom.sha256(question <> "\n" <> query.claim),
+      "question_version" => query.version,
+      "family" => "ash_acceptance",
+      "subject_type" => "criterion",
+      "subject_id" => query.criterion,
+      "predicate_id" => query.observation,
+      "answer_kind" => kind,
+      "value" => fields["value"],
+      "probabilities" => fields["probabilities"],
+      "confidence" => fields["confidence"],
+      "reason" => fields["reason"],
+      "cited_ids" => fields["cited_ids"] || [],
+      "atom_ids" => Enum.map(atoms, & &1.id),
+      "state_digest" => EvAtom.sha256(Enum.map_join(atoms, "\n", & &1.digest)),
+      "model_version" => identity["model"],
+      "model_digest" => identity["digest"],
+      "runtime_version" => identity["runtime"],
+      "profile" => fields["profile"],
+      "prompt_version" =>
+        Prompts.versions()[if(kind == "decision", do: "decision", else: "verdict")],
+      "band" => fields["band"],
+      "band_table_version" => fields["band_table_version"],
+      "locale" => query[:locale],
+      "run_ids" => atoms |> Enum.map(& &1.run) |> Enum.uniq() |> Enum.sort(),
+      "tree" => ctx[:tree]
+    }
+  end
+
+  defp record(judge, entry) do
+    {module, conf} = Judge.component(judge, :ledger)
+
+    case Judge.call(judge, :ledger, fn ->
+           case module.record(conf, entry) do
+             :ok -> {:ok, :recorded}
+             {:error, reason} -> {:error, {:record_failed, inspect(reason, limit: 3)}}
+             other -> {:error, {:record_failed, "answered #{inspect(other, limit: 3)}"}}
+           end
+         end) do
+      {:ok, :recorded} ->
+        :ok
+
+      {:error, %Stop{} = stop} ->
+        {:error,
+         %{
+           stop
+           | stage: :ledger,
+             reason: if(stop.reason in [:timeout, :raised], do: stop.reason, else: :record_failed)
+         }}
+    end
+  end
+
+  # --- the canary -----------------------------------------------------------------
+
+  @canary_claim "The page's main heading reads People."
+  @canary_atoms [
+    %{id: "C1", text: ~s(- heading "People" [level=1])},
+    %{id: "C2", text: ~s(- button "Save")}
+  ]
+
+  @doc """
+  The canary a judge must pass before a compile (`AshAcceptance.Judge.ready/1`):
+  each component answers a fixed question whose answer is known. The embedder
+  embeds two texts; the reranker ranks the heading first; the decider answers
+  `supports` for the heading; the verdicter answers `supports` citing it, and
+  only shortlisted ids. Nothing is recorded in the ledger.
+  """
+  @spec canary(Judge.t()) :: :ok | {:error, Stop.t()}
+  def canary(judge) do
+    texts = Enum.map(@canary_atoms, & &1.text)
+    {embedder, e} = Judge.component(judge, :embedder)
+    {reranker, r} = Judge.component(judge, :reranker)
+    {decider, d} = Judge.component(judge, :decider)
+    {verdicter, v} = Judge.component(judge, :verdicter)
+
+    with {:ok, _} <- vectors(judge, fn -> embedder.embed(e, texts, :document) end, 2),
+         {:ok, [%{index: 0} | _]} <-
+           canary_call(judge, :reranker, fn -> reranker.rerank(r, @canary_claim, texts, 2) end),
+         {:ok, [%{answer: "supports"} | _]} <-
+           canary_call(judge, :decider, fn ->
+             decider.decide(d, Prompts.decision(@canary_claim), Enum.take(@canary_atoms, 1))
+           end),
+         {:ok, %{verdict: "supports", cited_ids: cited}} when cited != [] <-
+           canary_call(judge, :verdicter, fn ->
+             verdicter.verdict(
+               v,
+               Prompts.verdict(@canary_claim, Enum.map(@canary_atoms, &Map.put(&1, :image, nil)))
+             )
+           end),
+         true <- Enum.all?(cited, &(&1 in ["C1", "C2"])) do
+      :ok
+    else
+      {:error, %Stop{}} = error ->
+        error
+
+      other ->
+        {:error,
+         Stop.new(
+           :canary,
+           :canary_failed,
+           "a canary answered #{inspect(other, limit: 4, printable_limit: 120)}"
+         )}
+    end
+  end
+
+  defp canary_call(judge, stage, fun) do
+    case Judge.call(judge, stage, fun) do
+      {:ok, value} -> {:ok, value}
+      {:error, %Stop{} = stop} -> {:error, stop}
+    end
+  end
+end

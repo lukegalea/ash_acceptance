@@ -1,0 +1,431 @@
+defmodule AshAcceptance.AdaptersTest do
+  @moduledoc """
+  The adapters against stubbed HTTP: what each sends, what it reads back, and
+  how each failure becomes a stop. No test here reaches a network.
+  """
+
+  # Environment variables are process-global.
+  use ExUnit.Case, async: false
+
+  import AshAcceptance.Test.Evidence
+
+  alias AshAcceptance.Adapters.{Http, OpenAICompatible, Splash, Vllm, Voyage}
+  alias AshAcceptance.{Compile, Judge}
+  alias AshAcceptance.Cascade.Prompts
+  alias AshAcceptance.Judge.Stop
+
+  setup do
+    vars = ~w(AA_TEST_JUDGE_URL AA_TEST_JUDGE_MODEL AA_TEST_JUDGE_KEY AA_TEST_VOYAGE_KEY)
+    on_exit(fn -> Enum.each(vars, &System.delete_env/1) end)
+    :ok
+  end
+
+  # A stub endpoint: sends each request to the test, answers with `answer`.
+  defp http(answer) do
+    test = self()
+
+    fn request ->
+      send(test, {:request, request})
+      answer.(request)
+    end
+  end
+
+  defp ok(body), do: {:ok, %{status: 200, body: body}}
+
+  defp received do
+    receive do
+      {:request, r} -> r
+    after
+      0 -> flunk("no request was sent")
+    end
+  end
+
+  describe "configuration" do
+    test "an unset environment variable is not configured, naming the variable and never a value" do
+      assert {:error, {:not_configured, detail}} =
+               Splash.configure(base_url_env: "AA_TEST_JUDGE_URL", model: "m")
+
+      assert detail =~ "AA_TEST_JUDGE_URL"
+
+      System.put_env("AA_TEST_JUDGE_URL", "http://10.9.8.7:1234/v1")
+
+      assert {:error, {:not_configured, detail}} =
+               Splash.configure(
+                 base_url_env: "AA_TEST_JUDGE_URL",
+                 model_env: "AA_TEST_JUDGE_MODEL"
+               )
+
+      refute detail =~ "10.9.8.7"
+
+      assert {:ok, %{root: "http://10.9.8.7:1234", base_url: "http://10.9.8.7:1234/v1"}} =
+               Splash.configure(base_url_env: "AA_TEST_JUDGE_URL", model: "m")
+    end
+
+    test "an unconfigured adapter is judge unavailable: the load stops" do
+      config =
+        AshAcceptance.Test.StubJudge.config()
+        |> Keyword.put(:decider, {Splash, base_url_env: "AA_TEST_JUDGE_URL", model: "m"})
+
+      assert {:error, %Stop{stage: :decider, reason: :not_configured}} = Judge.load(config)
+    end
+
+    test "Voyage requires zero-day retention, and its key" do
+      System.put_env("AA_TEST_VOYAGE_KEY", "test-key")
+
+      assert {:error, {:zero_day_retention_not_confirmed, _}} =
+               Voyage.configure(api_key_env: "AA_TEST_VOYAGE_KEY")
+
+      assert {:error, {:zero_day_retention_not_confirmed, _}} =
+               Voyage.configure(api_key_env: "AA_TEST_VOYAGE_KEY", zero_day_retention: "yes")
+
+      assert {:error, {:not_configured, _}} =
+               Voyage.configure(api_key_env: "AA_TEST_MISSING", zero_day_retention: true)
+
+      assert {:ok, %{base_url: "https://api.voyageai.com/v1"}} =
+               Voyage.configure(api_key_env: "AA_TEST_VOYAGE_KEY", zero_day_retention: true)
+
+      config =
+        AshAcceptance.Test.StubJudge.config()
+        |> Keyword.put(:embedder, {Voyage, api_key_env: "AA_TEST_VOYAGE_KEY"})
+
+      assert {:error, %Stop{stage: :embedder, reason: :zero_day_retention_not_confirmed}} =
+               Judge.load(config)
+
+      assert_raise Stop, fn -> Judge.load!(config) end
+    end
+  end
+
+  describe "the HTTP seam" do
+    @req %{
+      method: :post,
+      url: "http://10.9.8.7:1234/v1/judgments?k=v",
+      headers: [],
+      json: %{},
+      timeout_ms: 5
+    }
+
+    test "maps failures to stop reasons, with no host in the detail" do
+      cases = [
+        {{:error, %{reason: :econnrefused}}, :endpoint_down},
+        {{:error, %{reason: :timeout}}, :timeout},
+        {{:error, :nxdomain}, :endpoint_down},
+        {{:ok, %{status: 503, body: "secret body"}}, :http_error}
+      ]
+
+      for {answer, reason} <- cases do
+        assert {:error, {^reason, detail}} = Http.request(%{http: fn _ -> answer end}, @req)
+        refute detail =~ "10.9.8.7"
+        refute detail =~ "secret body"
+        refute detail =~ "k=v"
+      end
+    end
+  end
+
+  describe "Splash" do
+    defp splash(answer) do
+      {:ok, conf} =
+        Splash.configure(base_url: "http://judge.test/v1", model: "the-model", http: http(answer))
+
+      conf
+    end
+
+    test "decides each atom on /v1/judgments, text only, with option probabilities" do
+      conf =
+        splash(fn _ ->
+          ok(%{
+            "option_ids" => ["supports", "contradicts", "irrelevant"],
+            "probabilities" => [0.7, 0.2, 0.1]
+          })
+        end)
+
+      request = Prompts.decision("Given a, when b, then c.")
+
+      assert {:ok,
+              [
+                %{
+                  answer: "supports",
+                  probabilities: %{"supports" => 0.7, "contradicts" => 0.2, "irrelevant" => 0.1}
+                }
+              ]} =
+               Splash.decide(conf, request, [%{id: "A1", text: "- heading \"People\""}])
+
+      r = received()
+      assert r.url == "http://judge.test/v1/judgments"
+      assert r.json["id"] == "A1"
+      assert r.json["state"]["evidence"] == %{"id" => "A1", "text" => "- heading \"People\""}
+      assert Enum.map(r.json["options"], & &1["id"]) == ~w(supports contradicts irrelevant)
+      assert r.json["question"] =~ "Given a, when b, then c."
+      refute Map.has_key?(r.json, "image")
+    end
+
+    test "a malformed decision is a bad response" do
+      conf = splash(fn _ -> ok(%{"option_ids" => ["supports"], "probabilities" => []}) end)
+
+      assert {:error, {:bad_response, _}} =
+               Splash.decide(conf, Prompts.decision("c"), [%{id: "A1", text: "t"}])
+    end
+
+    test "the verdict constrains citations to the shortlist and sends a figure with its text" do
+      answer = %{
+        "verdict" => "supports",
+        "reason" => "the heading reads People",
+        "cited_ids" => ["A1"]
+      }
+
+      conf =
+        splash(fn _ ->
+          ok(%{"choices" => [%{"message" => %{"content" => Jason.encode!(answer)}}]})
+        end)
+
+      shortlist = [
+        %{id: "A1", text: "- heading \"People\"", kind: "text", image: nil},
+        %{id: "A2", text: "- table \"People\"", kind: "figure", image: <<137, 80, 78, 71>>}
+      ]
+
+      assert {:ok, %{verdict: "supports", cited_ids: ["A1"]}} =
+               Splash.verdict(conf, Prompts.verdict("The list is titled People.", shortlist))
+
+      r = received()
+      assert r.url == "http://judge.test/v1/chat/completions"
+      assert r.json["model"] == "the-model"
+      assert r.json["temperature"] == 0
+      assert r.json["reasoning_effort"] == "none"
+      schema = r.json["response_format"]["json_schema"]["schema"]
+      assert schema["properties"]["cited_ids"]["items"]["enum"] == ["A1", "A2"]
+      assert schema["properties"]["verdict"]["enum"] == ~w(supports contradicts insufficient)
+
+      [_system, %{"content" => content}] = r.json["messages"]
+      kinds = Enum.map(content, & &1["type"])
+      image_at = Enum.find_index(kinds, &(&1 == "image_url"))
+      # The image follows its atom's text, never alone.
+      assert Enum.at(content, image_at - 2)["text"] =~ ~s("id":"A2")
+      assert Enum.at(content, image_at)["image_url"]["url"] =~ "data:image/png;base64,"
+    end
+
+    test "an unparseable verdict is a bad response" do
+      conf = splash(fn _ -> ok(%{"choices" => [%{"message" => %{"content" => "not json"}}]}) end)
+
+      assert {:error, {:bad_response, _}} =
+               Splash.verdict(conf, Prompts.verdict("c", [%{id: "A1", text: "t", image: nil}]))
+    end
+
+    test "identity lists the model, and a model the endpoint does not serve is not configured" do
+      conf =
+        splash(fn _ -> ok(%{"data" => [%{"id" => "the-model", "digest" => "sha256:abc"}]}) end)
+
+      assert {:ok, %{"model" => "the-model", "digest" => "sha256:abc", "runtime" => "splash"}} =
+               Splash.identity(conf)
+
+      assert received().url == "http://judge.test/v1/models"
+
+      conf = splash(fn _ -> ok(%{"data" => [%{"id" => "another"}]}) end)
+      assert {:error, {:not_configured, _}} = Splash.identity(conf)
+    end
+  end
+
+  describe "vLLM" do
+    test "renormalises the top-20 logprobs over the option letters" do
+      top = [
+        %{"token" => "A", "logprob" => :math.log(0.6)},
+        %{"token" => " B", "logprob" => :math.log(0.1)},
+        %{"token" => "C", "logprob" => :math.log(0.1)},
+        %{"token" => "The", "logprob" => :math.log(0.2)}
+      ]
+
+      response = %{"choices" => [%{"logprobs" => %{"content" => [%{"top_logprobs" => top}]}}]}
+
+      assert {:ok, %{answer: "supports", probabilities: p}} =
+               Vllm.probabilities(response, ~w(supports contradicts irrelevant))
+
+      assert_in_delta p["supports"], 0.75, 1.0e-9
+      assert_in_delta p["contradicts"], 0.125, 1.0e-9
+      assert_in_delta p["irrelevant"], 0.125, 1.0e-9
+
+      assert {:error, {:bad_response, _}} =
+               Vllm.probabilities(
+                 %{
+                   "choices" => [
+                     %{
+                       "logprobs" => %{
+                         "content" => [%{"top_logprobs" => [%{"token" => "x", "logprob" => 0}]}]
+                       }
+                     }
+                   ]
+                 },
+                 ~w(a b c)
+               )
+    end
+
+    test "asks for one token with top-20 logprobs, the criterion first and the atom last" do
+      top = [%{"token" => "B", "logprob" => -0.1}]
+
+      {:ok, conf} =
+        Vllm.configure(
+          base_url: "http://vllm.test/v1",
+          model: "m",
+          http:
+            http(fn _ ->
+              ok(%{"choices" => [%{"logprobs" => %{"content" => [%{"top_logprobs" => top}]}}]})
+            end)
+        )
+
+      assert {:ok, [%{answer: "contradicts"}]} =
+               Vllm.decide(conf, Prompts.decision("Given a, when b, then c."), [
+                 %{id: "A1", text: "EVIDENCE TEXT"}
+               ])
+
+      r = received()
+      assert r.url == "http://vllm.test/v1/chat/completions"
+
+      assert %{"max_tokens" => 1, "temperature" => 0, "logprobs" => true, "top_logprobs" => 20} =
+               r.json
+
+      [_system, %{"content" => user}] = r.json["messages"]
+      assert String.starts_with?(user, "Criterion: Given a, when b, then c.")
+      assert String.ends_with?(user, ~s({"id":"A1","text":"EVIDENCE TEXT"}))
+    end
+  end
+
+  describe "Voyage" do
+    defp voyage(answer, opts \\ []) do
+      System.put_env("AA_TEST_VOYAGE_KEY", "test-key")
+
+      {:ok, conf} =
+        Voyage.configure(
+          [api_key_env: "AA_TEST_VOYAGE_KEY", zero_day_retention: true, http: http(answer)] ++
+            opts
+        )
+
+      conf
+    end
+
+    test "embeds in batches, in order, with the input type" do
+      conf =
+        voyage(
+          fn %{json: %{"input" => input}} ->
+            ok(%{
+              "data" =>
+                input
+                |> Enum.with_index()
+                |> Enum.reverse()
+                |> Enum.map(fn {t, i} -> %{"index" => i, "embedding" => [String.length(t)]} end)
+            })
+          end,
+          batch: 2
+        )
+
+      assert {:ok, [[1], [2], [3]]} = Voyage.embed(conf, ["a", "bb", "ccc"], :document)
+      r1 = received()
+      r2 = received()
+      assert r1.url == "https://api.voyageai.com/v1/embeddings"
+
+      assert r1.json == %{
+               "input" => ["a", "bb"],
+               "model" => "voyage-4",
+               "input_type" => "document"
+             }
+
+      assert r2.json["input"] == ["ccc"]
+      assert {"authorization", "Bearer test-key"} in r1.headers
+    end
+
+    test "reranks, best first" do
+      conf =
+        voyage(fn _ ->
+          ok(%{
+            "data" => [
+              %{"index" => 1, "relevance_score" => 0.2},
+              %{"index" => 0, "relevance_score" => 0.9}
+            ]
+          })
+        end)
+
+      assert {:ok, [%{index: 0, score: 0.9}, %{index: 1, score: 0.2}]} =
+               Voyage.rerank(conf, "q", ["x", "y"], 2)
+
+      assert %{"query" => "q", "documents" => ["x", "y"], "model" => "rerank-2.5", "top_k" => 2} =
+               received().json
+    end
+
+    test "a compile sends Voyage only the claim and the matched atoms' texts, never a manifest" do
+      System.put_env("AA_TEST_VOYAGE_KEY", "test-key")
+      test = self()
+
+      stub = fn %{url: url, json: json} = _request ->
+        send(test, {:voyage, url, json})
+
+        cond do
+          String.ends_with?(url, "/embeddings") ->
+            ok(%{
+              "data" =>
+                json["input"]
+                |> Enum.with_index()
+                |> Enum.map(fn {t, i} ->
+                  %{"index" => i, "embedding" => [String.length(t) + 1.0, 1.0]}
+                end)
+            })
+
+          String.ends_with?(url, "/rerank") ->
+            ok(%{
+              "data" =>
+                json["documents"]
+                |> Enum.with_index()
+                |> Enum.map(fn {_d, i} -> %{"index" => i, "relevance_score" => 1.0 / (i + 1)} end)
+            })
+        end
+      end
+
+      voyage_opts = [api_key_env: "AA_TEST_VOYAGE_KEY", zero_day_retention: true, http: stub]
+
+      config =
+        AshAcceptance.Test.StubJudge.config()
+        |> Keyword.put(:embedder, {Voyage, voyage_opts})
+        |> Keyword.put(:reranker, {Voyage, voyage_opts})
+
+      runs = [revoke("fr"), browse("fr", ~s(- heading "Personnes" [level=1]))]
+      {:ok, collected} = AshAcceptance.Evidence.Collect.collect(runs, tree(), journeys())
+
+      {:ok, _candidate} =
+        Compile.run(declared(), journeys(), runs,
+          tree: tree(),
+          judge: config,
+          world: AshAcceptance.Test.EvidenceWorld
+        )
+
+      sent = collect_voyage([])
+      assert sent != []
+      atom_texts = collected.atoms |> Map.values() |> MapSet.new(& &1.text)
+      claims = for {_id, %{ir: ir}} <- declared(), do: Prompts.claim(ir["wording"])
+
+      texts =
+        for {_url, json} <- sent,
+            t <-
+              List.wrap(json["input"]) ++ List.wrap(json["documents"]) ++ List.wrap(json["query"]),
+            do: t
+
+      for t <- texts do
+        assert MapSet.member?(atom_texts, t) or Enum.any?(claims, &String.starts_with?(t, &1)) or
+                 t =~ ~r/heading "People"|button "Save"|main heading reads People/,
+               "sent something that is not an atom's text or a claim: #{inspect(t)}"
+      end
+
+      for {_url, json} <- sent do
+        assert Map.keys(json) -- ~w(input model input_type query documents top_k) == []
+        refute Jason.encode!(json) =~ ~s("steps")
+        refute Jason.encode!(json) =~ tree().commit
+      end
+    end
+
+    defp collect_voyage(acc) do
+      receive do
+        {:voyage, url, json} -> collect_voyage([{url, json} | acc])
+      after
+        0 -> Enum.reverse(acc)
+      end
+    end
+  end
+
+  test "the shared verdict schema names the shortlist only" do
+    assert OpenAICompatible.schema(["A1"])["json_schema"]["strict"] == true
+  end
+end

@@ -59,17 +59,30 @@ defmodule AshAcceptance.AgentRun.Records do
   | `id`, `agent`, `version` | the run's `id`, `agent_key`, `agent_version_id` |
   | `status` | the run's `status` (`completed`, `failed`, ...) |
   | `step_count` | the run's `step_count` |
-  | `budget_exhausted` | the run's `error_code` is `"token_budget"` or its `blocked_on` is `budget` |
+  | `budget_exhausted` | the run's `error_code` is `"token_budget"` or its `blocked_on` is `budget`; unknown (`nil`) when the row has neither field |
   | `answer` | the run's `output` |
   | `tool_calls` | each step's `tool_calls` (`id`, `name`), with the step's `seq`; a call's `target`, `args`, `ok` and approval come from the invocation whose `tool_call_id` is the call's `id` |
   | `invocations` | each invocation's `target`, `args`, `approval_mode`, `status` |
 
   `opts` carry what the rows do not: `tree` (`%{commit:, id:}`), `locale`,
   `records` (what it wrote, from the host's audit rows), `refs`, `checks`,
-  `changes`, and `answer` to override the run's `output`. `ok` is `true` for a
+  `changes`, `answer` to override the run's `output`, and `budget_exhausted` to
+  override what the row says about its budget. `ok` is `true` for a
   call whose invocation succeeded, `false` for one that failed or was
   rejected, and absent when the call has no invocation (a read): pass
   `tool_results: %{call_id => ok?}` to supply it.
+
+  ## The budget, read from the run row
+
+  A row that carries neither `error_code` nor `blocked_on` (the keys are absent,
+  not `nil`) says nothing about its budget, so `budget_exhausted` is `nil` and a
+  `within_budget` observation is unknown, never met.
+
+  The row is the run's current state, not its history: a run that waited on its
+  budget and was then given more (ash_agent's `extend`) has `blocked_on` cleared,
+  and its row reads as never having run out. Nothing on the row tells the two
+  apart (`budget_limit` is raised in place). A host that records extensions
+  (an audit row per `extend`) passes `budget_exhausted: true` for such a run.
   """
 
   alias AshAcceptance.AgentRun
@@ -109,7 +122,7 @@ defmodule AshAcceptance.AgentRun.Records do
       "locale" => opts[:locale],
       "tree" => opts[:tree],
       "step_count" => field(run, :step_count),
-      "budget_exhausted" => budget_exhausted(run),
+      "budget_exhausted" => Keyword.get_lazy(opts, :budget_exhausted, fn -> budget_exhausted(run) end),
       "answer" => Keyword.get(opts, :answer, field(run, :output)),
       "tool_calls" => tool_calls,
       "invocations" =>
@@ -129,10 +142,11 @@ defmodule AshAcceptance.AgentRun.Records do
     })
   end
 
+  # Unknown when the row has neither field: absent keys are not "never ran out".
   defp budget_exhausted(run) do
-    case {field(run, :error_code), field(run, :blocked_on)} do
-      {nil, nil} -> false
-      {code, blocked} -> to_string(code) == "token_budget" or to_string(blocked) == "budget"
+    if has_field?(run, :error_code) or has_field?(run, :blocked_on) do
+      to_string(field(run, :error_code)) == "token_budget" or
+        to_string(field(run, :blocked_on)) == "budget"
     end
   end
 
@@ -150,4 +164,9 @@ defmodule AshAcceptance.AgentRun.Records do
   end
 
   defp field(_row, _key), do: nil
+
+  defp has_field?(%{} = row, key),
+    do: Map.has_key?(row, key) or Map.has_key?(row, Atom.to_string(key))
+
+  defp has_field?(_row, _key), do: false
 end

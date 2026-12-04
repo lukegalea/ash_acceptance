@@ -214,6 +214,45 @@ defmodule AshAcceptance.AgentRunTest do
       # Rows not given are not recorded, never empty.
       assert {:ok, %{tool_calls: nil, invocations: nil}} = Records.from_records(run_row, nil, nil)
     end
+
+    test "a row with no budget fields says nothing about its budget" do
+      within = %{
+        "id" => "B-1/AC-1",
+        "version" => 1,
+        "item" => "B-1",
+        "risk" => "low",
+        "wording" => "It stays within its budget.",
+        "agent" => "a",
+        "observe" => [%{"type" => "within_budget"}]
+      }
+
+      assert {:ok, bare} =
+               Records.from_records(%{id: "r2", agent: "a", status: "completed"}, nil, nil, [])
+
+      assert bare.budget_exhausted == nil
+      assert Criterion.verdict(within, [bare])["verdict"] == "insufficient"
+
+      # String keys present with nil values are a row that never ran out.
+      assert {:ok, %{budget_exhausted: false} = kept} =
+               Records.from_records(
+                 %{"id" => "r3", "agent" => "a", "status" => "completed", "blocked_on" => nil},
+                 nil,
+                 nil
+               )
+
+      assert Criterion.verdict(within, [kept])["verdict"] == "met"
+
+      # A host that knows the run was extended after waiting says so.
+      assert {:ok, %{budget_exhausted: true} = extended} =
+               Records.from_records(
+                 %{id: "r4", agent: "a", status: :completed, error_code: nil, blocked_on: nil},
+                 nil,
+                 nil,
+                 budget_exhausted: true
+               )
+
+      assert Criterion.verdict(within, [extended])["verdict"] == "not_met"
+    end
   end
 
   describe "the observations" do

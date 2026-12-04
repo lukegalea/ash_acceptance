@@ -70,5 +70,14 @@
 - Agent-run criteria are data checked by `AgentRun.Criterion.problems/1`. Pass
   the runs that count to `AgentRun.Criterion.verdict/2` (a mission's final
   attempt, not its repairs). `insufficient` is never a pass.
+- Read a host's own records that are evidence but not runs into
+  `AshAcceptance.EvidenceRecord` through a module implementing
+  `AshAcceptance.EvidenceRecord.Source`. Give each its real observed-at time
+  and the end of its validity window; leave `valid_until` `nil` when the host
+  has none, and `fields` `nil` when it did not record them. Never stretch a
+  window to keep a stale record fresh: a stale record is `insufficient`, by
+  design. Pass `now:` to `Compile.run/4` when freshness must be decided at a
+  given time, and `manifests:` with `EvidenceRecord.digest/1` of each record as
+  stored now to `verify_statement/3`.
 - No product nouns in this package: it is generic. Product criteria, wording and
   data live in the product's own repository.

@@ -50,7 +50,8 @@ defmodule AshAcceptance.Certification do
   `statement/2` writes an in-toto Statement v1 whose predicate is shaped like
   a SLSA Verification Summary (`https://slsa.dev/verification_summary/v1`):
   the subject is the source tree (`gitCommit`, `gitTree`); the input
-  attestations are the candidate and each run manifest it used, by digest;
+  attestations are the candidate and each run manifest, agent-run record and
+  evidence record it used, by digest;
   `verificationResult` is `PASSED`; and a `certification` extension names the
   approvers, the author, every waiver (criterion, reason, by) and decision,
   every criterion's verdict, every attested prose criterion with its attester
@@ -435,6 +436,12 @@ defmodule AshAcceptance.Certification do
       "digest" => %{"sha256" => run["record_sha256"]}
     }
 
+  defp run_attestation(%{"kind" => "evidence_record"} = record),
+    do: %{
+      "uri" => AshAcceptance.EvidenceRecord.uri(record),
+      "digest" => %{"sha256" => record["record_sha256"]}
+    }
+
   defp run_attestation(run),
     do: %{
       "uri" => "ash_journeys:run/#{run["run_id"]}/#{run["journey"]}/#{run["locale"]}",
@@ -462,7 +469,9 @@ defmodule AshAcceptance.Certification do
   least two distinct approvers, none of them the author; and it names the
   candidate's model, prompt and band-table versions. `opts`: `manifests`, a
   map of run uri (as in `inputAttestations`) to the SHA-256 of the manifest
-  the host stores (for an agent run, of its record, `AshAcceptance.AgentRun.digest/1`),
+  the host stores (for an agent run, of its record, `AshAcceptance.AgentRun.digest/1`;
+  for an evidence record, `AshAcceptance.EvidenceRecord.digest/1` of the record
+  as the host holds it now, so a record changed since the compile fails),
   checked when given.
 
   Returns `:ok` or `{:error, reasons}`.
@@ -535,7 +544,11 @@ defmodule AshAcceptance.Certification do
 
         stored ->
           for {uri, sha} <- expected,
-              String.starts_with?(uri, ["ash_journeys:run/", "ash_acceptance:agent_run/"]),
+              String.starts_with?(uri, [
+                "ash_journeys:run/",
+                "ash_acceptance:agent_run/",
+                "ash_acceptance:evidence_record/"
+              ]),
               stored[uri] != sha,
               do: "the manifest of #{uri} is not the one the evidence store holds"
       end

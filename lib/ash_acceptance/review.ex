@@ -82,6 +82,7 @@ defmodule AshAcceptance.Review do
     do: for(r <- c["judged"] || [], (r["stage0"] || []) != [], do: {"prose", r})
 
   defp results(%{"kind" => "agent"}), do: []
+  defp results(%{"kind" => "evidence_record"}), do: []
 
   defp results(c) do
     judged =

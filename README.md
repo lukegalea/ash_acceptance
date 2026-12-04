@@ -270,6 +270,57 @@ A field the run did not record is `unknown`, never `in` or `out`.
   is named in the candidate by its record's digest, and in a certification
   statement as `ash_acceptance:agent_run/<agent>/<id>`.
 
+## Evidence records
+
+Some criteria are met by a record a host already keeps, not by a run: a
+control's collected evidence, say, observed at a time and valid for a window.
+A host reads its rows into `AshAcceptance.EvidenceRecord` (through the
+`AshAcceptance.EvidenceRecord.Source` behaviour), and the package depends on
+no package that keeps them:
+
+```elixir
+{:ok, record} =
+  AshAcceptance.EvidenceRecord.new(%{
+    "id" => "ev-42",
+    "source" => "controls",
+    "observed_at" => collected_at,
+    "valid_until" => DateTime.add(collected_at, 90, :day),
+    "fields" => %{"mfa" => %{"enforced" => true}}
+  })
+
+AshAcceptance.Compile.run(declared, journeys, runs,
+  tree: tree,
+  judge: judge,
+  now: DateTime.utc_now(),
+  evidence_records: [record],
+  record_criteria: [
+    %{
+      "id" => "SEC-1/AC-2",
+      "version" => 1,
+      "wording" => "Access to production requires multi-factor authentication.",
+      "source" => "controls",
+      "observe" => [
+        %{"type" => "fresh"},
+        %{"type" => "field_equals", "field" => "mfa.enforced", "value" => true}
+      ]
+    }
+  ]
+)
+```
+
+The observations (`AshAcceptance.EvidenceRecord.Observe`) are `fresh`,
+`present`, `field_equals` and `field_matches`, each a fact `in`, `out` or
+`unknown`. A record is fresh when it was observed no later than `now:` and its
+window ends after it. **Stale or missing evidence is unknown, never `in`**: a
+stale record, one with no window, one observed after `now:`, or fields the host
+did not record make the criterion `insufficient`, never `met`. Each record's
+atom joins the evidence, so prose criteria are judged over it too. The
+candidate names each record by its digest and the time its freshness was
+decided (`checked_at`), and a certification statement names it as
+`ash_acceptance:evidence_record/<source>/<id>`; `verify_statement/3`, given
+`manifests:` with `EvidenceRecord.digest/1` of each record as the host holds it
+now, refuses a record that changed after the compile.
+
 A compile needs no journey run. With only prose criteria and `runs: []` it
 makes a **prose-only candidate**: each criterion is `insufficient` (there is
 nothing for a person to review) until a run records evidence for it, a person

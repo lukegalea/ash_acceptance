@@ -52,6 +52,19 @@ defmodule AshAcceptance.Compile do
   makes a prose-only candidate, each criterion `insufficient` until some run
   records evidence for it.
 
+  ## Evidence records
+
+  `evidence_records:` (`AshAcceptance.EvidenceRecord`) are records that are not
+  runs: what a host's own records say, observed at a time and valid for a
+  window. Every one is used and named in the candidate by its digest; its atom
+  joins the evidence, so a prose criterion is judged over it too, and
+  `record_criteria:` (`AshAcceptance.EvidenceRecord.Criterion`) are decided by
+  their deterministic facts over their source's records (kind
+  `evidence_record`). Freshness is decided at `now:` (a `DateTime`, by default
+  the time of the compile), which the candidate records as each record's
+  `checked_at`: a record that is stale, or not known to be fresh, then is
+  evidence of nothing, and its criterion is `insufficient`.
+
   ## Attested prose
 
   A prose criterion can be settled by a person instead of by a run: an
@@ -71,7 +84,7 @@ defmodule AshAcceptance.Compile do
   stopped has no partial candidate to mistake for a complete one.
   """
 
-  alias AshAcceptance.{AgentRun, Candidate, Cascade, Info, Judge, Plan, Verdict}
+  alias AshAcceptance.{AgentRun, Candidate, Cascade, EvidenceRecord, Info, Judge, Plan, Verdict}
   alias AshAcceptance.AgentRun.{Atoms, Criterion}
   alias AshAcceptance.Cascade.Prompts
   alias AshAcceptance.Evidence.{Catalog, Collect, Fact, Observe}
@@ -80,6 +93,7 @@ defmodule AshAcceptance.Compile do
   @judged_from %{"figure" => :figure, "a11y_text" => :text, "data_model" => :record}
   @contradiction_kinds [:text, :record, :figure]
   @prose_kinds [
+    :evidence_record,
     :text,
     :record,
     :figure,
@@ -256,7 +270,9 @@ defmodule AshAcceptance.Compile do
   `%{"by" => ...}`; for a prose criterion also `"version"` and
   `"wording_hash"`, see the moduledoc), `prose` (prose criteria: `%{"id",
   "version", "wording", "locales"}`), `agent` (agent-run criteria, `AshAcceptance.AgentRun.Criterion`),
-  `agent_runs` (`AshAcceptance.AgentRun`).
+  `agent_runs` (`AshAcceptance.AgentRun`), `record_criteria`
+  (`AshAcceptance.EvidenceRecord.Criterion`), `evidence_records`
+  (`AshAcceptance.EvidenceRecord`) and `now` (when freshness is decided).
   """
   @spec run(AshAcceptance.Specs.declared(), map(), [AshAcceptance.Evidence.Run.t()], keyword()) ::
           {:ok, Candidate.t()} | {:error, Stop.t()} | {:error, String.t()}
@@ -264,20 +280,24 @@ defmodule AshAcceptance.Compile do
     tree = Keyword.fetch!(opts, :tree)
     prose = opts[:prose] || []
     agent = opts[:agent] || []
+    record_criteria = opts[:record_criteria] || []
 
     with {:ok, judge} <- judge(opts[:judge]),
          :ok <- prose_ids(prose, declared),
          :ok <- agent_ids(agent, prose, declared),
+         :ok <- record_criterion_ids(record_criteria, agent, prose, declared),
+         {:ok, now} <- now(opts[:now]),
          {:ok, collected} <- Collect.collect(runs, tree, journeys),
          {:ok, agents} <- collect_agent_runs(opts[:agent_runs] || [], tree),
+         {:ok, records} <- collect_evidence_records(opts[:evidence_records] || [], now),
          {:ok, judge} <- Judge.ready(judge) do
       facts = facts(declared, journeys, collected, opts)
 
       collected = %{
         collected
-        | used: collected.used ++ agents.used,
+        | used: collected.used ++ agents.used ++ records.used,
           excluded: collected.excluded ++ agents.excluded,
-          atoms: Map.merge(collected.atoms, agents.atoms)
+          atoms: collected.atoms |> Map.merge(agents.atoms) |> Map.merge(records.atoms)
       }
 
       ctx = %{
@@ -288,7 +308,11 @@ defmodule AshAcceptance.Compile do
 
       with {:ok, observed} <- judge_criteria(judge, declared, facts, collected, ctx, opts),
            {:ok, prose} <- judge_prose(judge, prose, collected, ctx, opts[:attestations] || %{}) do
-        criteria = observed ++ prose ++ agent_criteria(agent, agents.runs)
+        criteria =
+          observed ++
+            prose ++
+            agent_criteria(agent, agents.runs) ++
+            record_criteria(record_criteria, records.records, now)
 
         {:ok,
          Candidate.build(%{
@@ -346,6 +370,78 @@ defmodule AshAcceptance.Compile do
 
       true ->
         :ok
+    end
+  end
+
+  defp record_criterion_ids(criteria, agent, prose, declared) do
+    ids = Enum.map(criteria, &EvidenceRecord.Criterion.normalize(&1)["id"])
+
+    taken =
+      Map.keys(declared) ++
+        Enum.map(prose, & &1["id"]) ++ Enum.map(agent, &Criterion.normalize(&1)["id"])
+
+    cond do
+      (problems = Enum.flat_map(criteria, &EvidenceRecord.Criterion.problems/1)) != [] ->
+        {:error, "evidence-record criteria: " <> Enum.join(problems, "; ")}
+
+      (clash = Enum.filter(ids, &(&1 in taken))) != [] ->
+        {:error, "evidence-record criteria #{inspect(clash)} reuse another criterion's id"}
+
+      length(Enum.uniq(ids)) != length(ids) ->
+        {:error, "two evidence-record criteria share an id"}
+
+      true ->
+        :ok
+    end
+  end
+
+  defp now(nil), do: {:ok, DateTime.utc_now()}
+  defp now(%DateTime{} = now), do: {:ok, now}
+  defp now(other), do: {:error, "now must be a DateTime (got #{inspect(other)})"}
+
+  # Every evidence record is used, each once; whether it is fresh is decided
+  # per observation, so a stale one is named in the candidate and evidences nothing.
+  defp collect_evidence_records(records, now) do
+    keys = for %EvidenceRecord{} = r <- records, do: {r.source, r.id}
+
+    cond do
+      length(keys) != length(records) ->
+        {:error, "evidence_records must be AshAcceptance.EvidenceRecord structs"}
+
+      length(Enum.uniq(keys)) != length(keys) ->
+        {:error,
+         "two evidence records share a source and id: #{inspect(keys -- Enum.uniq(keys))}"}
+
+      true ->
+        records = Enum.sort_by(records, &{&1.source, &1.id})
+
+        {:ok,
+         %{
+           records: records,
+           used: Enum.map(records, &EvidenceRecord.key(&1, now)),
+           atoms: records |> Enum.map(&EvidenceRecord.atom/1) |> Map.new(&{&1.id, &1})
+         }}
+    end
+  end
+
+  defp record_criteria(criteria, records, now) do
+    for c <- Enum.sort_by(criteria, &EvidenceRecord.Criterion.normalize(&1)["id"]) do
+      c = EvidenceRecord.Criterion.normalize(c)
+
+      %{
+        "id" => c["id"],
+        "kind" => "evidence_record",
+        "version" => c["version"],
+        "hash" => EvidenceRecord.Criterion.hash(c),
+        "item" => c["item"],
+        "risk" => c["risk"],
+        "status" => "evidence_record",
+        "checked_at" => EvidenceRecord.iso(now),
+        "contradiction_facts" => [],
+        "judged" => [],
+        "contradictions" => []
+      }
+      |> Map.merge(EvidenceRecord.Criterion.verdict(c, records, now))
     end
   end
 

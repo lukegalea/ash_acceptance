@@ -22,6 +22,11 @@ defmodule AshAcceptance.Verdict do
   An agent-run criterion (`AshAcceptance.AgentRun.Criterion`) is decided by its
   deterministic facts alone (`agent/1`): `not_met` when any is `out`,
   `insufficient` when any is `unknown` or no run is evidence, else `met`.
+
+  An evidence-record criterion (`AshAcceptance.EvidenceRecord.Criterion`) is
+  decided the same way over its records (`evidence_records/1`): a stale record,
+  or one not known to be fresh, makes its facts `unknown`, so it is
+  `insufficient`, never `met`.
   """
 
   @verdicts ~w(met not_met insufficient review attested unreachable retired)
@@ -145,6 +150,48 @@ defmodule AshAcceptance.Verdict do
 
       true ->
         %{"verdict" => "met", "reasons" => ["every observation is in, in every agent run"]}
+    end
+  end
+
+  @doc """
+  The verdict of an evidence-record criterion from its facts (JSON), the number
+  of its observations, and what is `missing` (no record is evidence): see the
+  moduledoc.
+  """
+  @spec evidence_records(%{
+          facts: [map()],
+          observations: non_neg_integer(),
+          missing: [String.t()]
+        }) :: %{String.t() => term()}
+  def evidence_records(%{facts: facts, observations: count, missing: missing}) do
+    where = fn f -> "#{f["journey"]}/#{f["run"]}" end
+
+    out =
+      for %{"partition" => "out"} = f <- facts,
+          do: "#{f["type"]} (#{f["observation"]}) is out in #{where.(f)}: #{f["reason"]}"
+
+    unknown =
+      for %{"partition" => "unknown"} = f <- facts,
+          do: "#{f["type"]} (#{f["observation"]}) is unknown in #{where.(f)}: #{f["reason"]}"
+
+    unread =
+      for n <- 0..(count - 1)//1,
+          missing == [],
+          not Enum.any?(facts, &(&1["observation"] == n)),
+          do: "observation #{n} has no fact"
+
+    cond do
+      out != [] ->
+        %{"verdict" => "not_met", "reasons" => out}
+
+      (reasons = missing ++ unread ++ unknown) != [] ->
+        %{"verdict" => "insufficient", "reasons" => reasons}
+
+      true ->
+        %{
+          "verdict" => "met",
+          "reasons" => ["every observation is in, over every evidence record, each one fresh"]
+        }
     end
   end
 

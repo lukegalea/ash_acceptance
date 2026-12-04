@@ -22,6 +22,9 @@ defmodule AshAcceptance.Evidence.Atom do
   An agent run's atoms (`AshAcceptance.AgentRun.Atoms`) are addressed the same
   way, with `journey` `"agent:<agent>"` and no step, and are of the kinds
   `:agent`, `:answer`, `:tool_call`, `:effect`, `:record`, `:check` and `:change`.
+  An evidence record's one atom (`AshAcceptance.EvidenceRecord.atom/1`) has
+  `run` the record's id, `journey` `"evidence_record:<source>"`, the key
+  `record` and the kind `:evidence_record`.
 
   `id` is derived from the address alone (`"A"` and 12 hex digits of its
   SHA-256), so the same run yields the same ids on every compile, and a citation
@@ -82,6 +85,7 @@ defmodule AshAcceptance.Evidence.Atom do
           | :effect
           | :check
           | :change
+          | :evidence_record
 
   @type t :: %__MODULE__{
           id: String.t(),

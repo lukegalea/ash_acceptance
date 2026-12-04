@@ -6,6 +6,17 @@ First version.
 
 Require ash 3.39.1 and update dependencies so `mix hex.audit` is clean: ash (EEF-CVE-2026-126333, EEF-CVE-2026-135701, EEF-CVE-2026-137159, EEF-CVE-2026-140867) and EEF-CVE-2026-140436.
 
+- Evidence records that are not runs: `AshAcceptance.EvidenceRecord` (an id,
+  a source, an observed-at time, a validity window and fields; `freshness/2`,
+  `digest/1`, `uri/1`, `atom/1`), the `EvidenceRecord.Source` behaviour, the
+  observations `fresh`, `present`, `field_equals` and `field_matches`
+  (`EvidenceRecord.Observe`: stale or missing evidence is `unknown`, never
+  `in`), and `EvidenceRecord.Criterion` with `Verdict.evidence_records/1`.
+  `Compile.run/4` takes `record_criteria:`, `evidence_records:` and `now:`;
+  prose criteria are judged over evidence records too. A certification
+  statement names each record by URI and digest, and `verify_statement/3`
+  checks it when given. No new dependency.
+
 - Attested prose criteria: `Compile.run/4`'s `attestations:` applies to prose
   criteria too. An attestation bound to the criterion's `version` and
   `Compile.wording_hash/1` of its wording makes it kind `attested`, verdict

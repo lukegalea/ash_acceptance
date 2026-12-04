@@ -408,14 +408,21 @@ defmodule AshAcceptance.Certification do
   defp input_attestations(candidate) do
     [%{"uri" => "ash_acceptance:candidate", "digest" => %{"sha256" => candidate["digest"]}}] ++
       (candidate["runs"]
-       |> Enum.map(
-         &%{
-           "uri" => "ash_journeys:run/#{&1["run_id"]}/#{&1["journey"]}/#{&1["locale"]}",
-           "digest" => %{"sha256" => &1["manifest_sha256"]}
-         }
-       )
+       |> Enum.map(&run_attestation/1)
        |> Enum.sort_by(& &1["uri"]))
   end
+
+  defp run_attestation(%{"kind" => "agent"} = run),
+    do: %{
+      "uri" => "ash_acceptance:agent_run/#{run["agent"]}/#{run["run_id"]}",
+      "digest" => %{"sha256" => run["record_sha256"]}
+    }
+
+  defp run_attestation(run),
+    do: %{
+      "uri" => "ash_journeys:run/#{run["run_id"]}/#{run["journey"]}/#{run["locale"]}",
+      "digest" => %{"sha256" => run["manifest_sha256"]}
+    }
 
   defp criteria_digest(candidate) do
     candidate["criteria"]
@@ -437,7 +444,8 @@ defmodule AshAcceptance.Certification do
   least two distinct approvers, none of them the author; and it names the
   candidate's model, prompt and band-table versions. `opts`: `manifests`, a
   map of run uri (as in `inputAttestations`) to the SHA-256 of the manifest
-  the host stores, checked when given.
+  the host stores (for an agent run, of its record, `AshAcceptance.AgentRun.digest/1`),
+  checked when given.
 
   Returns `:ok` or `{:error, reasons}`.
   """
@@ -505,7 +513,7 @@ defmodule AshAcceptance.Certification do
 
         stored ->
           for {uri, sha} <- expected,
-              String.starts_with?(uri, "ash_journeys:run/"),
+              String.starts_with?(uri, ["ash_journeys:run/", "ash_acceptance:agent_run/"]),
               stored[uri] != sha,
               do: "the manifest of #{uri} is not the one the evidence store holds"
       end

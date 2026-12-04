@@ -35,6 +35,20 @@ defmodule AshAcceptance.Compile do
        asked per locale over every atom in it, never admitted.
     4. **verdict** (`AshAcceptance.Verdict`) per criterion, and the candidate.
 
+  ## Agent runs
+
+  `agent_runs:` (`AshAcceptance.AgentRun`) are evidence beside the journey
+  runs. A run is used only when it has finished and ran the tree being
+  compiled; any other is listed in `excluded` with its reasons. Its atoms
+  (`AshAcceptance.AgentRun.Atoms`) join the evidence, so a prose criterion is
+  judged over them too, and `agent:` criteria
+  (`AshAcceptance.AgentRun.Criterion`) are decided by their deterministic facts
+  over the runs of their agent (kind `agent` in the candidate).
+
+  A compile needs no journey run: with only prose criteria and `runs: []` it
+  makes a prose-only candidate, each criterion `insufficient` until some run
+  records evidence for it.
+
   ## Stops
 
   A judge that is not configured, not ready, or that fails any call stops the
@@ -43,14 +57,26 @@ defmodule AshAcceptance.Compile do
   stopped has no partial candidate to mistake for a complete one.
   """
 
-  alias AshAcceptance.{Candidate, Cascade, Info, Judge, Plan, Verdict}
+  alias AshAcceptance.{AgentRun, Candidate, Cascade, Info, Judge, Plan, Verdict}
+  alias AshAcceptance.AgentRun.{Atoms, Criterion}
   alias AshAcceptance.Cascade.Prompts
   alias AshAcceptance.Evidence.{Catalog, Collect, Fact, Observe}
   alias AshAcceptance.Judge.Stop
 
   @judged_from %{"figure" => :figure, "a11y_text" => :text, "data_model" => :record}
   @contradiction_kinds [:text, :record, :figure]
-  @prose_kinds [:text, :record, :figure, :catalog]
+  @prose_kinds [
+    :text,
+    :record,
+    :figure,
+    :catalog,
+    :agent,
+    :answer,
+    :tool_call,
+    :effect,
+    :check,
+    :change
+  ]
 
   @typedoc "The deterministic facts of one criterion (`facts/4`)."
   @type criterion_facts :: %{
@@ -214,19 +240,30 @@ defmodule AshAcceptance.Compile do
   full SHAs; required), `judge` (an `AshAcceptance.Judge`, or its keyword
   configuration; required), `world`, `attestations` (criterion id =>
   `%{"by" => ...}`), `prose` (prose criteria: `%{"id", "version", "wording",
-  "locales"}`).
+  "locales"}`), `agent` (agent-run criteria, `AshAcceptance.AgentRun.Criterion`),
+  `agent_runs` (`AshAcceptance.AgentRun`).
   """
   @spec run(AshAcceptance.Specs.declared(), map(), [AshAcceptance.Evidence.Run.t()], keyword()) ::
           {:ok, Candidate.t()} | {:error, Stop.t()} | {:error, String.t()}
   def run(declared, journeys, runs, opts) do
     tree = Keyword.fetch!(opts, :tree)
     prose = opts[:prose] || []
+    agent = opts[:agent] || []
 
     with {:ok, judge} <- judge(opts[:judge]),
          :ok <- prose_ids(prose, declared),
+         :ok <- agent_ids(agent, prose, declared),
          {:ok, collected} <- Collect.collect(runs, tree, journeys),
+         {:ok, agents} <- collect_agent_runs(opts[:agent_runs] || [], tree),
          {:ok, judge} <- Judge.ready(judge) do
       facts = facts(declared, journeys, collected, opts)
+
+      collected = %{
+        collected
+        | used: collected.used ++ agents.used,
+          excluded: collected.excluded ++ agents.excluded,
+          atoms: Map.merge(collected.atoms, agents.atoms)
+      }
 
       ctx = %{
         tree: %{"commit" => tree.commit, "id" => tree.id},
@@ -236,7 +273,7 @@ defmodule AshAcceptance.Compile do
 
       with {:ok, observed} <- judge_criteria(judge, declared, facts, collected, ctx, opts),
            {:ok, prose} <- judge_prose(judge, prose, collected, ctx) do
-        criteria = observed ++ prose
+        criteria = observed ++ prose ++ agent_criteria(agent, agents.runs)
 
         {:ok,
          Candidate.build(%{
@@ -275,6 +312,87 @@ defmodule AshAcceptance.Compile do
 
       true ->
         :ok
+    end
+  end
+
+  defp agent_ids(agent, prose, declared) do
+    ids = Enum.map(agent, &Criterion.normalize(&1)["id"])
+    taken = Map.keys(declared) ++ Enum.map(prose, & &1["id"])
+
+    cond do
+      (problems = Enum.flat_map(agent, &Criterion.problems/1)) != [] ->
+        {:error, "agent-run criteria: " <> Enum.join(problems, "; ")}
+
+      (clash = Enum.filter(ids, &(&1 in taken))) != [] ->
+        {:error, "agent-run criteria #{inspect(clash)} reuse another criterion's id"}
+
+      length(Enum.uniq(ids)) != length(ids) ->
+        {:error, "two agent-run criteria share an id"}
+
+      true ->
+        :ok
+    end
+  end
+
+  # The agent runs that are evidence for the tree: finished, of this tree, each once.
+  defp collect_agent_runs(runs, tree) do
+    ids = Enum.map(runs, & &1.id)
+
+    if length(Enum.uniq(ids)) != length(ids) do
+      {:error, "two agent runs share an id: #{inspect(ids -- Enum.uniq(ids))}"}
+    else
+      {used, excluded} =
+        runs
+        |> Enum.sort_by(& &1.id)
+        |> Enum.map(&{&1, agent_run_reasons(&1, tree)})
+        |> Enum.split_with(fn {_run, reasons} -> reasons == [] end)
+
+      used = Enum.map(used, &elem(&1, 0))
+
+      {:ok,
+       %{
+         runs: used,
+         used: Enum.map(used, &AgentRun.key/1),
+         excluded:
+           for({run, reasons} <- excluded, do: Map.put(AgentRun.key(run), "reasons", reasons)),
+         atoms:
+           used
+           |> Enum.flat_map(&Map.values(Atoms.of(&1)))
+           |> Map.new(&{&1.id, &1})
+       }}
+    end
+  end
+
+  defp agent_run_reasons(run, tree) do
+    [
+      not AgentRun.finished?(run) &&
+        %{"code" => "unfinished", "message" => "the run has not finished (#{run.status})"},
+      run.tree != %{"commit" => tree.commit, "id" => tree.id} &&
+        %{
+          "code" => "other_tree",
+          "message" => "the run is not of the tree being compiled (#{tree.commit})"
+        }
+    ]
+    |> Enum.filter(&is_map/1)
+  end
+
+  defp agent_criteria(agent, runs) do
+    for c <- Enum.sort_by(agent, &Criterion.normalize(&1)["id"]) do
+      c = Criterion.normalize(c)
+
+      %{
+        "id" => c["id"],
+        "kind" => "agent",
+        "version" => c["version"],
+        "hash" => Criterion.hash(c),
+        "item" => c["item"],
+        "risk" => c["risk"],
+        "status" => "agent",
+        "contradiction_facts" => [],
+        "judged" => [],
+        "contradictions" => []
+      }
+      |> Map.merge(Criterion.verdict(c, runs))
     end
   end
 

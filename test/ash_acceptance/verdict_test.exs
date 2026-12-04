@@ -132,9 +132,73 @@ defmodule AshAcceptance.VerdictTest do
   test "prose is always review, whatever the model said" do
     for v <- ["supports", "contradicts", "insufficient"] do
       assert Verdict.prose([
-               %{"verdict" => v, "band" => "admitted", "locale" => "en", "reason" => "r"}
+               %{
+                 "verdict" => v,
+                 "band" => "admitted",
+                 "locale" => "en",
+                 "reason" => "r",
+                 "stage0" => ["A000000000001"]
+               }
              ])["verdict"] ==
                "review"
+    end
+  end
+
+  test "prose with no evidence to judge over is insufficient, not review" do
+    assert %{"verdict" => "insufficient", "reasons" => ["no evidence" <> _ | _]} =
+             Verdict.prose([])
+
+    assert Verdict.prose([
+             %{"verdict" => "insufficient", "locale" => "en", "reason" => "r", "stage0" => []}
+           ])["verdict"] == "insufficient"
+  end
+
+  describe "agent/1" do
+    defp agent_fact(n, partition),
+      do: %{
+        "type" => "t",
+        "observation" => n,
+        "partition" => partition,
+        "run" => "r1",
+        "reason" => "x"
+      }
+
+    test "out dominates unknown, unknown is never met, and no run is insufficient" do
+      assert Verdict.agent(%{
+               facts: [agent_fact(0, "in"), agent_fact(1, "in")],
+               observations: 2,
+               missing: []
+             })[
+               "verdict"
+             ] == "met"
+
+      assert Verdict.agent(%{
+               facts: [agent_fact(0, "unknown"), agent_fact(1, "out")],
+               observations: 2,
+               missing: []
+             })[
+               "verdict"
+             ] == "not_met"
+
+      assert Verdict.agent(%{
+               facts: [agent_fact(0, "in"), agent_fact(1, "unknown")],
+               observations: 2,
+               missing: []
+             })[
+               "verdict"
+             ] == "insufficient"
+
+      assert Verdict.agent(%{
+               facts: [],
+               observations: 1,
+               missing: ["no agent run is evidence for it"]
+             })[
+               "verdict"
+             ] == "insufficient"
+
+      # An observation with no fact at all is never passed over.
+      assert %{"verdict" => "insufficient", "reasons" => ["observation 1 has no fact"]} =
+               Verdict.agent(%{facts: [agent_fact(0, "in")], observations: 2, missing: []})
     end
   end
 

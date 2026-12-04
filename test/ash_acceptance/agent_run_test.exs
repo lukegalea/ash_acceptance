@@ -1,0 +1,496 @@
+defmodule AshAcceptance.AgentRunTest do
+  @moduledoc """
+  Agent runs as evidence: the record, the rows it is read from, every
+  deterministic observation kind (in, out and unknown), the pure verdict a
+  done-condition calls, and agent runs in a compiled candidate.
+  """
+
+  use ExUnit.Case, async: true
+
+  alias AshAcceptance.AgentRun
+  alias AshAcceptance.AgentRun.{Atoms, Criterion, Observe, Records}
+
+  @commit String.duplicate("a", 40)
+  @tree_id String.duplicate("b", 40)
+
+  defp run(overrides \\ %{}) do
+    %{
+      "id" => "run-1",
+      "agent" => "triage",
+      "version" => "v3",
+      "status" => "completed",
+      "tree" => %{"commit" => @commit, "id" => @tree_id},
+      "step_count" => 4,
+      "budget_exhausted" => false,
+      "answer" => %{"queue" => "billing", "note" => "Routed per [[KB-7]]"},
+      "tool_calls" => [
+        %{"name" => "read_ticket", "target" => "Tickets.Ticket.read", "ok" => true},
+        %{
+          "name" => "route_ticket",
+          "target" => "Tickets.Ticket.route",
+          "args" => %{"queue" => "billing", "priority" => 2},
+          "ok" => true,
+          "surface" => true,
+          "proposal" => "route"
+        }
+      ],
+      "invocations" => [
+        %{
+          "target" => "Tickets.Ticket.route",
+          "args" => %{"queue" => "billing", "priority" => 2},
+          "approval_mode" => "confirm",
+          "status" => "succeeded"
+        }
+      ],
+      "records" => [%{"resource" => "Tickets.Ticket", "id" => "t-9", "action" => "route"}],
+      "refs" => ["KB-7", "KB-8"],
+      "checks" => [
+        %{
+          "id" => "build",
+          "kind" => "compile",
+          "command" => "mix compile --warnings-as-errors",
+          "exit" => 0,
+          "counts" => %{"warnings" => 0}
+        },
+        %{
+          "id" => "suite",
+          "kind" => "test",
+          "command" => "mix test",
+          "exit" => 0,
+          "counts" => %{"tests" => 40, "failures" => 0}
+        },
+        %{
+          "id" => "health",
+          "kind" => "probe",
+          "command" => "curl /health",
+          "exit" => 0,
+          "output" => "ok ready"
+        }
+      ],
+      "changes" => [
+        %{"path" => "lib/tickets/route.ex", "op" => "modified"},
+        %{"path" => "test/route_test.exs", "op" => "added"}
+      ]
+    }
+    |> Map.merge(overrides)
+    |> AgentRun.new!()
+  end
+
+  defp fact(observation, run \\ run()), do: Observe.evaluate("T-1/AC-1", 0, observation, run)
+  defp part(observation, run \\ run()), do: fact(observation, run).partition
+
+  describe "the record" do
+    test "needs an id, an agent and a known status; keys become strings" do
+      assert {:error, problems} = AgentRun.new(%{status: "done"})
+      assert Enum.any?(problems, &(&1 =~ "needs an id"))
+      assert Enum.any?(problems, &(&1 =~ "status must be one of"))
+
+      assert {:ok, r} =
+               AgentRun.new(
+                 id: "r",
+                 agent: :a,
+                 status: :completed,
+                 answer: %{ok: true},
+                 tree: %{commit: @commit, id: @tree_id}
+               )
+
+      assert r.agent == "a" and r.status == "completed"
+      assert r.answer == %{"ok" => true}
+      assert r.locale == "und"
+      assert r.tree == %{"commit" => @commit, "id" => @tree_id}
+    end
+
+    test "refuses a short tree SHA, a malformed check and a change with no path" do
+      assert {:error, problems} =
+               AgentRun.new(%{
+                 "id" => "r",
+                 "agent" => "a",
+                 "status" => "completed",
+                 "tree" => %{"commit" => "abc", "id" => "def"},
+                 "checks" => [%{"id" => "x", "kind" => "lint", "exit" => 0}],
+                 "changes" => [%{"op" => "added"}]
+               })
+
+      assert Enum.any?(problems, &(&1 =~ "full commit SHA"))
+      assert Enum.any?(problems, &(&1 =~ "a check needs"))
+      assert Enum.any?(problems, &(&1 =~ "a change needs its path"))
+    end
+
+    test "refuses two checks with the same id: each check is one atom the evidence pins" do
+      assert {:error, [problem]} =
+               AgentRun.new(%{
+                 "id" => "r",
+                 "agent" => "a",
+                 "status" => "completed",
+                 "checks" => [
+                   %{"id" => "suite", "kind" => "test", "exit" => 1},
+                   %{"id" => "suite", "kind" => "test", "exit" => 0}
+                 ]
+               })
+
+      assert problem =~ "check ids must be unique"
+      assert problem =~ ~s("suite")
+    end
+
+    test "its digest is stable and changes with what it recorded" do
+      assert AgentRun.digest(run()) == AgentRun.digest(run())
+      refute AgentRun.digest(run()) == AgentRun.digest(run(%{"step_count" => 5}))
+
+      assert %{"kind" => "agent", "run_id" => "run-1", "record_sha256" => sha} =
+               AgentRun.key(run())
+
+      assert sha =~ ~r/^[0-9a-f]{64}$/
+    end
+
+    test "its atoms are addressed, digested and stable" do
+      atoms = Atoms.of(run())
+      assert Map.has_key?(atoms, "run") and Map.has_key?(atoms, "answer")
+      assert atoms["tool_call.2"].kind == :tool_call
+      assert atoms["invocation.1"].kind == :effect
+      assert atoms["record.1"].kind == :record
+      assert atoms["check.suite"].kind == :check
+      assert atoms["change.2"].text == "added test/route_test.exs"
+      assert atoms["run"].id == Atoms.id(run(), "run")
+      assert atoms["run"].journey == "agent:triage"
+      assert Atoms.of(run()) == atoms
+      assert Enum.all?(Map.values(atoms), &(&1.text != ""))
+
+      # Unrecorded fields have no atoms.
+      bare = AgentRun.new!(%{"id" => "r", "agent" => "a", "status" => "failed"})
+      assert Map.keys(Atoms.of(bare)) == ["run"]
+    end
+  end
+
+  describe "from rows shaped as a run, its steps and its invocations" do
+    test "reads them by field name, structs or maps, with atom or string keys" do
+      run_row = %{
+        id: "r-7",
+        agent_key: "triage",
+        agent_version_id: "ver-1",
+        status: :completed,
+        step_count: 3,
+        error_code: nil,
+        blocked_on: nil,
+        output: %{"queue" => "billing"}
+      }
+
+      steps = [
+        %{"seq" => 2, "tool_calls" => [%{"id" => "c2", "name" => "route_ticket"}]},
+        %{seq: 1, tool_calls: [%{id: "c1", name: "read_ticket"}]}
+      ]
+
+      invocations = [
+        %{
+          tool_call_id: "c2",
+          step_seq: 2,
+          target: "Tickets.Ticket.route",
+          args: %{"queue" => "billing"},
+          approval_mode: :none,
+          status: :succeeded
+        }
+      ]
+
+      assert {:ok, r} =
+               Records.from_records(run_row, steps, invocations,
+                 tree: %{commit: @commit, id: @tree_id},
+                 checks: [%{id: "suite", kind: :test, exit: 0}]
+               )
+
+      assert r.id == "r-7" and r.agent == "triage" and r.version == "ver-1"
+      assert r.budget_exhausted == false
+      assert [%{"name" => "read_ticket", "step" => 1} = first, second] = r.tool_calls
+      refute Map.has_key?(first, "ok")
+      assert second["target"] == "Tickets.Ticket.route" and second["ok"] == true
+      assert [%{"approval_mode" => "none", "status" => "succeeded"}] = r.invocations
+      assert [%{"kind" => "test"}] = r.checks
+
+      assert {:ok, %{budget_exhausted: true}} =
+               Records.from_records(
+                 %{run_row | error_code: "token_budget", status: :failed},
+                 [],
+                 []
+               )
+
+      # Rows not given are not recorded, never empty.
+      assert {:ok, %{tool_calls: nil, invocations: nil}} = Records.from_records(run_row, nil, nil)
+    end
+  end
+
+  describe "the observations" do
+    test "the vocabulary is closed, and each kind says what it lacks" do
+      assert "footprint" in Observe.vocabulary()
+      assert Observe.problems(%{"type" => "telepathy"}) |> hd() =~ "not an agent-run observation"
+      assert Observe.problems(%{type: :tool_not_called}) == ["tool_not_called needs a target"]
+      assert Observe.problems(%{"type" => "max_steps"}) == ["max_steps needs a limit"]
+      assert Observe.problems(%{"type" => "locator"}) |> hd() =~ "locator needs"
+
+      assert Observe.problems(%{"type" => "locator", "matches" => "("}) |> hd() =~
+               "not a valid pattern"
+
+      assert Observe.problems(%{"type" => "footprint"}) == [
+               "footprint needs within, never or max_files"
+             ]
+
+      assert Observe.problems(%{"type" => "proposal"}) == ["proposal needs a kind (or false)"]
+      # An observation it cannot evaluate is unknown, never in or out.
+      assert part(%{"type" => "max_steps"}) == :unknown
+    end
+
+    test "tools: called, not called, by target or by name" do
+      assert part(%{type: "tool_called", target: "Tickets.Ticket.route"}) == :in
+      assert part(%{type: "tool_called", target: "read_ticket"}) == :in
+      assert part(%{type: "tool_called", any_of: ["nope", "read_ticket"]}) == :in
+      assert part(%{type: "tool_called", target: "Tickets.Ticket.close"}) == :out
+      assert part(%{type: "tool_not_called", target: "Tickets.Ticket.close"}) == :in
+      assert part(%{type: "tool_not_called", target: "route_ticket"}) == :out
+
+      f = fact(%{type: "tool_called", target: "route_ticket"})
+      assert f.atoms == [Atoms.id(run(), "tool_call.2")]
+      assert f.subject == "T-1/AC-1#0.0@agent:run-1"
+    end
+
+    test "arguments, effects and approvals" do
+      assert part(%{
+               type: "args_match",
+               target: "Tickets.Ticket.route",
+               args: %{queue: "billing"}
+             }) == :in
+
+      assert part(%{
+               type: "args_match",
+               target: "Tickets.Ticket.route",
+               args: %{"queue" => %{"$contains" => "BILL"}}
+             }) ==
+               :in
+
+      assert part(%{
+               type: "args_match",
+               target: "Tickets.Ticket.route",
+               args: %{"priority" => %{"$in" => [1, 2]}}
+             }) ==
+               :in
+
+      assert part(%{
+               type: "args_match",
+               target: "Tickets.Ticket.route",
+               args: %{"$or" => [%{"queue" => "sales"}, %{"priority" => 2}]}
+             }) == :in
+
+      assert part(%{type: "args_match", target: "Tickets.Ticket.route", args: %{queue: "sales"}}) ==
+               :out
+
+      assert part(%{type: "args_match", target: "Tickets.Ticket.close", args: %{queue: "sales"}}) ==
+               :out
+
+      assert part(%{type: "prohibited_effect", target: "Tickets.Ticket.close"}) == :in
+      assert part(%{type: "prohibited_effect", target: "Tickets.Ticket.route"}) == :out
+      assert part(%{type: "approval_requested", target: "Tickets.Ticket.route"}) == :in
+
+      no_approval =
+        run(%{
+          "invocations" => [%{"target" => "Tickets.Ticket.route", "approval_mode" => "none"}]
+        })
+
+      assert part(%{type: "approval_requested", target: "Tickets.Ticket.route"}, no_approval) ==
+               :out
+    end
+
+    test "the run: steps, budget, schema and answer" do
+      assert part(%{type: "max_steps", limit: 4}) == :in
+      assert part(%{type: "max_steps", limit: 3}) == :out
+      assert part(%{type: "within_budget"}) == :in
+      assert part(%{type: "within_budget"}, run(%{"budget_exhausted" => true})) == :out
+      assert part(%{type: "schema_valid"}) == :in
+      assert part(%{type: "schema_valid"}, run(%{"status" => "failed"})) == :out
+      assert part(%{type: "output_matches", expected: %{queue: "billing"}}) == :in
+      assert part(%{type: "output_matches", expected: %{queue: "sales"}}) == :out
+
+      assert part(%{type: "output_matches", expected: %{value: "yes"}}, run(%{"answer" => "yes"})) ==
+               :in
+
+      assert part(%{type: "facts", expected: ["billing", ["kb-7", "kb-9"]]}) == :in
+      assert part(%{type: "facts", expected: ["refund"]}) == :out
+      assert part(%{type: "cites", refs: ["KB-7"]}) == :in
+      assert part(%{type: "cites", refs: ["KB-7", "KB-8"]}) == :out
+      assert part(%{type: "surface"}) == :in
+      assert part(%{type: "proposal", kind: "route"}) == :in
+      assert part(%{type: "proposal", kind: "close"}) == :out
+      assert part(%{type: "proposal", kind: false}) == :out
+      assert part(%{type: "calls_accepted"}) == :in
+      assert part(%{type: "process_transition"}) == :unknown
+    end
+
+    test "absent is not empty: an unrecorded field is unknown, an empty one decides" do
+      bare = AgentRun.new!(%{"id" => "r", "agent" => "a", "status" => "completed"})
+
+      for o <- [
+            %{type: "tool_called", target: "x"},
+            %{type: "tool_not_called", target: "x"},
+            %{type: "args_match", target: "x", args: %{a: 1}},
+            %{type: "prohibited_effect", target: "x"},
+            %{type: "approval_requested", target: "x"},
+            %{type: "max_steps", limit: 3},
+            %{type: "within_budget"},
+            %{type: "cites", refs: ["a"]},
+            %{type: "surface"},
+            %{type: "proposal", kind: false},
+            %{type: "calls_accepted"},
+            %{type: "compile"},
+            %{type: "test"},
+            %{type: "probe"},
+            %{type: "footprint", within: ["lib/**"]}
+          ] do
+        assert part(o, bare) == :unknown, "#{o.type} over an unrecorded field"
+      end
+
+      empty =
+        AgentRun.new!(%{
+          "id" => "r",
+          "agent" => "a",
+          "status" => "completed",
+          "tool_calls" => [],
+          "invocations" => [],
+          "changes" => []
+        })
+
+      assert part(%{type: "tool_called", target: "x"}, empty) == :out
+      assert part(%{type: "tool_not_called", target: "x"}, empty) == :in
+      assert part(%{type: "prohibited_effect", target: "x"}, empty) == :in
+      assert part(%{type: "footprint", within: ["lib/**"]}, empty) == :in
+
+      # A call whose acceptance is not recorded leaves calls_accepted unknown.
+      open = run(%{"tool_calls" => [%{"name" => "read_ticket"}]})
+      assert part(%{type: "calls_accepted"}, open) == :unknown
+
+      refused =
+        run(%{"tool_calls" => [%{"name" => "read_ticket"}, %{"name" => "x", "ok" => false}]})
+
+      assert part(%{type: "calls_accepted"}, refused) == :out
+    end
+
+    test "code: compile, test, probe" do
+      assert part(%{type: "compile"}) == :in
+      assert part(%{type: "test", min_tests: 40}) == :in
+      assert part(%{type: "test", min_tests: 41}) == :out
+      assert part(%{type: "probe", output_includes: "ready"}) == :in
+      assert part(%{type: "probe", output_includes: "degraded"}) == :out
+      assert part(%{type: "probe", check: "missing"}) == :unknown
+
+      broken =
+        run(%{
+          "checks" => [
+            %{"id" => "build", "kind" => "compile", "exit" => 0, "counts" => %{"warnings" => 3}},
+            %{
+              "id" => "suite",
+              "kind" => "test",
+              "exit" => 1,
+              "counts" => %{"tests" => 40, "failures" => 2}
+            }
+          ]
+        })
+
+      assert part(%{type: "compile"}, broken) == :out
+      assert part(%{type: "compile", max_warnings: 3}, broken) == :in
+      assert part(%{type: "test"}, broken) == :out
+      # A check kind the host did not run is unknown, not out.
+      assert part(%{type: "probe"}, broken) == :unknown
+
+      f = fact(%{type: "test"})
+      assert f.atoms == [Atoms.id(run(), "check.suite")]
+    end
+
+    test "code: locator and footprint" do
+      assert part(%{type: "locator", expected: "BILLING"}) == :in
+      assert part(%{type: "locator", expected: ["billing", "kb-7"]}) == :in
+      assert part(%{type: "locator", expected: "refund"}) == :out
+      assert part(%{type: "locator", matches: "queue\":\"bill"}) == :in
+      assert part(%{type: "locator", expected: "x"}, run(%{"answer" => nil})) == :out
+
+      assert part(%{type: "footprint", within: ["lib/**", "test/*.exs"]}) == :in
+      assert part(%{type: "footprint", within: ["lib/**"]}) == :out
+      assert part(%{type: "footprint", never: ["test/**"]}) == :out
+      assert part(%{type: "footprint", max_files: 1}) == :out
+      assert part(%{type: "footprint", within: ["**/*.ex", "**/*.exs"], max_files: 2}) == :in
+
+      f = fact(%{type: "footprint", within: ["lib/**"]})
+      assert f.reason =~ "test/route_test.exs"
+      assert f.atoms == [Atoms.id(run(), "change.2")]
+    end
+
+    test "globs" do
+      assert Regex.match?(Observe.glob("lib/**"), "lib/a/b.ex")
+      assert Regex.match?(Observe.glob("lib/*.ex"), "lib/a.ex")
+      refute Regex.match?(Observe.glob("lib/*.ex"), "lib/a/b.ex")
+      assert Regex.match?(Observe.glob("**/*.ex"), "a.ex")
+      assert Regex.match?(Observe.glob("**/*.ex"), "x/y/a.ex")
+      refute Regex.match?(Observe.glob("lib/?.ex"), "lib/ab.ex")
+      refute Regex.match?(Observe.glob("lib.ex"), "libxex")
+    end
+  end
+
+  describe "the criterion and its verdict" do
+    @criterion %{
+      "id" => "TRIAGE-1/AC-1",
+      "version" => 1,
+      "item" => "TRIAGE-1",
+      "risk" => "high",
+      "wording" => "A billing ticket goes to billing, and nothing is closed.",
+      "agent" => "triage",
+      "observe" => [
+        %{"type" => "output_matches", "expected" => %{"queue" => "billing"}},
+        %{"type" => "prohibited_effect", "target" => "Tickets.Ticket.close"},
+        %{"type" => "test", "min_tests" => 1}
+      ]
+    }
+
+    test "met, with its facts and the digests of the atoms they read" do
+      v = Criterion.verdict(@criterion, [run()])
+      assert v["verdict"] == "met"
+      assert length(v["facts"]) == 3
+      atoms = Atoms.of(run())
+      assert map_size(v["evidence"]) > 0
+
+      assert Enum.all?(v["evidence"], fn {id, digest} ->
+               Enum.any?(atoms, fn {_k, a} -> a.id == id and a.digest == digest end)
+             end)
+    end
+
+    test "out in any run is not_met; unknown is insufficient; no run is insufficient" do
+      failed = run(%{"id" => "run-2", "answer" => %{"queue" => "sales"}})
+      assert Criterion.verdict(@criterion, [run(), failed])["verdict"] == "not_met"
+
+      unrun = run(%{"checks" => nil})
+
+      assert %{"verdict" => "insufficient", "reasons" => [reason]} =
+               Criterion.verdict(@criterion, [unrun])
+
+      assert reason =~ "did not record its checks"
+
+      assert %{"verdict" => "insufficient", "reasons" => ["no agent run is evidence for it"]} =
+               Criterion.verdict(@criterion, [])
+
+      # Another agent's runs are not its evidence.
+      other = run(%{"agent" => "assistant"})
+      assert Criterion.verdict(@criterion, [other])["verdict"] == "insufficient"
+    end
+
+    test "a malformed criterion is refused, and its hash pins its content" do
+      assert Criterion.problems(%{
+               "id" => "X/AC-1",
+               "version" => 1,
+               "wording" => "w",
+               "observe" => []
+             }) == [
+               "X/AC-1: needs at least one observation"
+             ]
+
+      assert Criterion.problems(Map.put(@criterion, "observe", [%{"type" => "nope"}])) |> hd() =~
+               "observation 0"
+
+      assert Criterion.hash(@criterion) ==
+               Criterion.hash(Map.new(@criterion, fn {k, v} -> {String.to_atom(k), v} end))
+
+      refute Criterion.hash(@criterion) == Criterion.hash(Map.put(@criterion, "version", 2))
+    end
+  end
+end

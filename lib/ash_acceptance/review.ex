@@ -76,7 +76,12 @@ defmodule AshAcceptance.Review do
         do: item(c, kind, result, atoms)
   end
 
-  defp results(%{"kind" => "prose"} = c), do: for(r <- c["judged"] || [], do: {"prose", r})
+  # A prose result with no evidence atom has nothing to review: its criterion is
+  # `insufficient` (`AshAcceptance.Verdict.prose/1`), waived or given evidence.
+  defp results(%{"kind" => "prose"} = c),
+    do: for(r <- c["judged"] || [], (r["stage0"] || []) != [], do: {"prose", r})
+
+  defp results(%{"kind" => "agent"}), do: []
 
   defp results(c) do
     judged =

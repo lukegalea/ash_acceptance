@@ -296,6 +296,31 @@ defmodule AshAcceptance.VerifiersTest do
       )
     end
 
+    test "a deterministic criterion with a judged observation is refused" do
+      body =
+        criterion(
+          "deterministic true\n" <>
+            String.replace(
+              @observed,
+              "record \"dana\", lifecycle_status: :inactive",
+              "record \"dana\", lifecycle_status: :inactive\n    judged :looks_right, question: \"Does it?\""
+            )
+        )
+
+      assert_refused(body, "it is deterministic, so it cannot have `judged` :looks_right")
+    end
+
+    test "a deterministic criterion that only attests is refused" do
+      assert_refused(
+        criterion("deterministic true\nattested by: :qa"),
+        "it is deterministic, so it needs `observe`"
+      )
+    end
+
+    test "a deterministic criterion with deterministic observations verifies cleanly" do
+      assert {_source, []} = verify(criterion("deterministic true\n" <> @observed))
+    end
+
     test "an attested criterion needs no observe" do
       assert {_source, []} = verify(criterion("attested by: :qa, environment: :staging"))
     end

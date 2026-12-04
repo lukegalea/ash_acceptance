@@ -4,7 +4,7 @@ defmodule AshAcceptance.Verdict do
 
   | Verdict | When |
   |---|---|
-  | `met` | every observation is admitted `in`, in every locale and stack it must hold in, and nothing contradicts it |
+  | `met` | every observation is admitted `in`, in every locale and stack it must hold in, and nothing contradicts it (for a `deterministic` criterion, no deterministic fact: the judge searches for no contradiction of it) |
   | `not_met` | any observation is admitted `out` (a deterministic `out`, an admitted judged `contradicts`), or the contradiction search found an admitted contradiction in any first-attempt run of the tree |
   | `insufficient` | an observation is unknown, a judged result is insufficient, a locale or stack it needs has no first-attempt run, or the plan is partial |
   | `review` | otherwise, a judged result (or a judged contradiction) waits on a person: every judged result is `review` until a certified band admits it |
@@ -96,6 +96,15 @@ defmodule AshAcceptance.Verdict do
 
       review != [] ->
         %{"verdict" => "review", "reasons" => review}
+
+      input.ir["deterministic"] == true ->
+        %{
+          "verdict" => "met",
+          "reasons" => [
+            "every observation is admitted in, and no deterministic fact contradicts it " <>
+              "(a deterministic criterion: no judged contradiction search)"
+          ]
+        }
 
       true ->
         %{

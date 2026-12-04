@@ -81,6 +81,7 @@ end
 | `locale` | The locale(s) it holds in; by default its item's. |
 | `across stacks:` | Evidence must come from runs on every stack named. |
 | `observe` | Observations on the screen `act` leaves the persona on, or `observe after: [...]` further interactions. `observe fixture: {...}` adds a fixture the block needs. |
+| `deterministic true` | Decided by its deterministic observations alone: no `judged` observation, no judged contradiction search, and no judge needed to compile it. |
 | `attested by:` | A person's signed attestation is the evidence. |
 | `retired "reason"` | It no longer counts. Its id stays in the lock for good. |
 
@@ -97,7 +98,8 @@ an attribute of a named fixture.
 A criterion that gets itself wrong does not compile: a malformed or reused id, no
 `observe` and no `attested`, an observed criterion with no `as` or `act`, an `act`
 that is not exactly one interaction journeys know, an observation naming a
-fixture the criterion does not, a `judged` with no `question`.
+fixture the criterion does not, a `judged` with no `question`, a `deterministic`
+criterion with no `observe` or with a `judged` observation.
 
 Every reference to the host is then checked against the modules the spec names,
 and an error names what is unknown and what the host does declare: persona roles
@@ -199,8 +201,14 @@ AshAcceptance.Compile.run(declared, journeys, runs,
 3. **Judge** (`AshAcceptance.Cascade`). These are asked over the atoms that
    stage 0 matched by locale and step, never by a model:
    * each `judged` observation, per locale;
-   * a contradiction search, per locale;
-   * each prose criterion.
+   * a contradiction search, per locale, except for a `deterministic`
+     criterion;
+   * each prose criterion no attestation settles.
+
+   A compile in which nothing is asked of the judge (every observed criterion
+   is `deterministic`, retired, attested or unreachable, and every prose one is
+   attested) neither loads nor readies one: `judge:` may be `nil`, and the
+   candidate's versions name no judge.
 
    The judge runs recall (BM25 fused with embeddings), then rerank, then a
    decision per atom (text only, used only to drop what is irrelevant at 0.85 or
@@ -418,9 +426,9 @@ A host writes its own module for any behaviour these do not cover:
 `AshAcceptance.Judge.Embedder`, `Reranker`, `Decider`, `Verdicter`, plus
 `AshAcceptance.Judge.Component` and `AshAcceptance.Ledger`.
 
-A judge that is unavailable is a hard stop: `AshAcceptance.Judge.Stop`
-names the stage and the reason, and no candidate is written. The judge is
-unavailable when:
+A judge that is unavailable, when any criterion is asked of it, is a hard
+stop: `AshAcceptance.Judge.Stop` names the stage and the reason, and no
+candidate is written. The judge is unavailable when:
 
 * it is not configured, or an environment variable is missing;
 * Voyage is configured without `zero_day_retention: true` (`Judge.load!/1`

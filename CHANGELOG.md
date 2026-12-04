@@ -4,6 +4,15 @@
 
 First version.
 
+- Deterministic criteria: `deterministic true` on a criterion declares it
+  decided by its deterministic observations alone. It may have no `judged`
+  observation and must observe (both refused at compile time), the judge does
+  not search for a contradiction of it, and its `met` reason says so. The IR
+  carries `"deterministic" => true` only when set, so other criteria keep
+  their hashes. `Compile.run/4` loads and readies the judge only when some
+  criterion is asked of it; otherwise `judge:` may be `nil` and the
+  candidate's `versions` name no judge.
+
 Require ash 3.39.1 and update dependencies so `mix hex.audit` is clean: ash (EEF-CVE-2026-126333, EEF-CVE-2026-135701, EEF-CVE-2026-137159, EEF-CVE-2026-140867) and EEF-CVE-2026-140436.
 
 - Evidence records that are not runs: `AshAcceptance.EvidenceRecord` (an id,

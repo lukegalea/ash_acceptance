@@ -11,6 +11,7 @@ spark_locals_without_parens = [
   count: 1,
   criterion: 1,
   criterion: 2,
+  deterministic: 1,
   equals: 1,
   excludes: 1,
   fixture: 1,

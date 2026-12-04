@@ -21,6 +21,12 @@
 - Prefer deterministic observations (`rows`, `cell`, `text`, `untranslated`,
   `lands_on`, `record`). Use `judged` only for what is genuinely visual or
   semantic, always with a `question`. A judged answer is never a pass on its own.
+- Declare `deterministic true` on a criterion whose every claim is one of its
+  deterministic observations: it is then decided by its facts alone, with no
+  judged contradiction search, and compiles without a judge. Do not declare it
+  to get past an unavailable judge on a criterion whose wording claims more
+  than its observations check: the judged contradiction search is what catches
+  that. Adding or removing it changes the criterion's hash, so bump `version`.
 - A criterion that cannot run in CI is `attested by:` a role, with no `observe`.
   It plans as `attested`, never as covered.
 - A prose criterion a person checked is attested, not waived: pass the

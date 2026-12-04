@@ -9,8 +9,8 @@ defmodule AshAcceptance.Ir do
   the order options are written in does not matter. Observe blocks, the
   observations in each, and fixture, locale and stack lists are sorted too: they
   are sets, so reordering them does not change the hash. Anything a criterion
-  claims does: its wording, who, given, act, locales, stacks, what it observes and
-  who attests it.
+  claims does: its wording, who, given, act, locales, stacks, what it observes,
+  whether it is deterministic and who attests it.
 
   Left out, so changing them needs no new version: the criterion's name in its
   module, the module, its item's title and source, source locations, and
@@ -36,6 +36,9 @@ defmodule AshAcceptance.Ir do
         ],
         "attested" => nil
       }
+
+  A `deterministic` criterion also has `"deterministic" => true`; the key is
+  absent otherwise, so a criterion that does not set it hashes as it always did.
 
   An observation is `%{"type" => kind}` plus the options it was given, each as JSON
   data. A `t(msgid)` value is `%{"msgid" => msgid, "domain" => domain}`, and a
@@ -74,7 +77,12 @@ defmodule AshAcceptance.Ir do
       "observe" => c.observe |> Enum.map(&observe/1) |> sorted(),
       "attested" => attested(c.attested)
     }
+    |> deterministic(c)
   end
+
+  # Only when set, so a criterion that does not set it keeps its hash.
+  defp deterministic(ir, %Criterion{deterministic: true}), do: Map.put(ir, "deterministic", true)
+  defp deterministic(ir, %Criterion{}), do: ir
 
   @doc "The RFC 8785 canonical JSON of an IR (`AshJourneys.Ir.canonical_json/1`)."
   @spec canonical_json(t()) :: String.t()

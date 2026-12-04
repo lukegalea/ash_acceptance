@@ -122,7 +122,8 @@ defmodule AshAcceptance.AgentRun.Records do
       "locale" => opts[:locale],
       "tree" => opts[:tree],
       "step_count" => field(run, :step_count),
-      "budget_exhausted" => Keyword.get_lazy(opts, :budget_exhausted, fn -> budget_exhausted(run) end),
+      "budget_exhausted" =>
+        Keyword.get_lazy(opts, :budget_exhausted, fn -> budget_exhausted(run) end),
       "answer" => Keyword.get(opts, :answer, field(run, :output)),
       "tool_calls" => tool_calls,
       "invocations" =>

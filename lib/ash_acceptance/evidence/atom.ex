@@ -19,6 +19,10 @@ defmodule AshAcceptance.Evidence.Atom do
   | `figure.<name>` | `:figure` | a figure, with its accessibility snapshot as its text |
   | `texts.<key>` | `:catalog` | a text the run showed, as resolved in its locale |
 
+  An agent run's atoms (`AshAcceptance.AgentRun.Atoms`) are addressed the same
+  way, with `journey` `"agent:<agent>"` and no step, and are of the kinds
+  `:agent`, `:answer`, `:tool_call`, `:effect`, `:record`, `:check` and `:change`.
+
   `id` is derived from the address alone (`"A"` and 12 hex digits of its
   SHA-256), so the same run yields the same ids on every compile, and a citation
   is a short, checkable string. `digest` is the SHA-256 of the atom's canonical
@@ -72,6 +76,12 @@ defmodule AshAcceptance.Evidence.Atom do
           | :audit
           | :figure
           | :catalog
+          | :agent
+          | :answer
+          | :tool_call
+          | :effect
+          | :check
+          | :change
 
   @type t :: %__MODULE__{
           id: String.t(),

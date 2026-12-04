@@ -4,6 +4,23 @@
 
 First version.
 
+- Agent runs as evidence:
+  - `AshAcceptance.AgentRun`: one agent run, normalized (absent is not empty);
+    `AgentRun.Source`, the behaviour a host reads its runs through, and
+    `AgentRun.Records`, which reads rows shaped as a run, its steps and its
+    invocations, with no dependency on an agent runtime.
+  - `AgentRun.Observe`: deterministic observation kinds over a run (the calls,
+    effects, approvals, budget and answer, and the code kinds `compile`,
+    `test`, `probe`, `locator` and `footprint`), into facts `in`, `out` or
+    `unknown`. `AgentRun.Atoms`: a run's addressed atoms.
+  - `AgentRun.Criterion`: agent-run criteria as data, and the pure
+    `verdict/2` a done-condition calls. `Verdict.agent/1` is new.
+  - `Compile.run/4` takes `agent:` and `agent_runs:`; prose criteria are judged
+    over agent atoms too. A certification statement names an agent run's
+    record, and `verify_statement/3` checks it when given.
+  - The prose-only candidate: a compile with no run. A prose criterion with no
+    evidence atom is now `insufficient`, not `review`, and has no review item.
+
 - Certifying a candidate:
   - `AshAcceptance.Candidate` is format 2: it carries the atoms its criteria
     cite (`atoms`), and `verify/1` checks each atom's digest and every

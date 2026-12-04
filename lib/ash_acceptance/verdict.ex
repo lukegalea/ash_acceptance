@@ -15,7 +15,13 @@ defmodule AshAcceptance.Verdict do
   The order is `not_met` over `insufficient` over `review` over `met`: a
   contradiction dominates a support, and unknown is never folded into a pass.
   A prose criterion (imported, not yet typed) is `review` whatever its
-  judgments say, and never `met`.
+  judgments say, and never `met`; with no evidence to judge it over (no run
+  recorded an atom in its locales) it is `insufficient`, since there is
+  nothing for a person to review.
+
+  An agent-run criterion (`AshAcceptance.AgentRun.Criterion`) is decided by its
+  deterministic facts alone (`agent/1`): `not_met` when any is `out`,
+  `insufficient` when any is `unknown` or no run is evidence, else `met`.
   """
 
   @verdicts ~w(met not_met insufficient review attested unreachable retired)
@@ -108,9 +114,58 @@ defmodule AshAcceptance.Verdict do
       "reasons" => ["no attestation is recorded; a person must attest it"]
     }
 
-  @doc "The verdict of a prose criterion: always `review` (see the moduledoc)."
+  @doc """
+  The verdict of an agent-run criterion from its facts (JSON, as
+  `AshAcceptance.Evidence.Fact.to_json/1` gives them), the number of its
+  observations, and what is `missing` (no run is evidence): see the moduledoc.
+  """
+  @spec agent(%{facts: [map()], observations: non_neg_integer(), missing: [String.t()]}) ::
+          %{String.t() => term()}
+  def agent(%{facts: facts, observations: count, missing: missing}) do
+    out =
+      for %{"partition" => "out"} = f <- facts,
+          do: "#{f["type"]} (#{f["observation"]}) is out in run #{f["run"]}: #{f["reason"]}"
+
+    unknown =
+      for %{"partition" => "unknown"} = f <- facts,
+          do: "#{f["type"]} (#{f["observation"]}) is unknown in run #{f["run"]}: #{f["reason"]}"
+
+    unread =
+      for n <- 0..(count - 1)//1,
+          missing == [],
+          not Enum.any?(facts, &(&1["observation"] == n)),
+          do: "observation #{n} has no fact"
+
+    cond do
+      out != [] ->
+        %{"verdict" => "not_met", "reasons" => out}
+
+      (reasons = missing ++ unread ++ unknown) != [] ->
+        %{"verdict" => "insufficient", "reasons" => reasons}
+
+      true ->
+        %{"verdict" => "met", "reasons" => ["every observation is in, in every agent run"]}
+    end
+  end
+
+  @doc """
+  The verdict of a prose criterion: `review`, or `insufficient` when no result
+  had any evidence atom to judge over (see the moduledoc).
+  """
   @spec prose([map()]) :: %{String.t() => term()}
   def prose(results) do
+    if Enum.all?(results, &((&1["stage0"] || []) == [])),
+      do: %{
+        "verdict" => "insufficient",
+        "reasons" => [
+          "no evidence: no recorded run has an atom it can be judged over"
+          | for(r <- results, do: "#{r["locale"]}: #{r["reason"]}")
+        ]
+      },
+      else: prose_review(results)
+  end
+
+  defp prose_review(results) do
     found =
       for r <- results,
           r["verdict"] in ["supports", "contradicts"],

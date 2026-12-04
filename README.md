@@ -225,6 +225,56 @@ The candidate (format 2) carries every atom its criteria cite (`atoms`, each wit
 its address, text, figure file and digest), and `Candidate.verify/1` refuses one
 whose atoms, or whose evidence digests, do not match.
 
+## Agent runs as evidence
+
+An agent's work is evidence too. A host reads its own run rows into
+`AshAcceptance.AgentRun` (through the `AshAcceptance.AgentRun.Source`
+behaviour; `AshAcceptance.AgentRun.Records` reads rows shaped as a run, its
+steps and its invocations, by field name), and the package depends on no agent
+runtime.
+
+An agent-run criterion is data, like a prose criterion, and every observation
+in it is deterministic (`AshAcceptance.AgentRun.Observe`):
+
+```elixir
+%{
+  "id" => "EXP-1/AC-1",
+  "version" => 1,
+  "wording" => "The export compiles cleanly, its tests pass, and only lib changes.",
+  "agent" => "builder",
+  "observe" => [
+    %{"type" => "compile"},
+    %{"type" => "test", "min_tests" => 1},
+    %{"type" => "footprint", "within" => ["lib/**", "test/**"]},
+    %{"type" => "prohibited_effect", "target" => "Deploy.Release.promote"}
+  ]
+}
+```
+
+| Kinds | Over |
+|---|---|
+| `tool_called`, `tool_not_called`, `args_match`, `prohibited_effect`, `approval_requested`, `calls_accepted`, `surface`, `proposal` | the calls the model made and the effects it requested |
+| `max_steps`, `within_budget`, `schema_valid`, `output_matches`, `facts`, `cites` | the run and its answer |
+| `compile`, `test`, `probe` | code checks the host ran on the result, outside the agent's tools, recorded on the run |
+| `locator`, `footprint` | the answer's text, and the files it changed |
+
+A field the run did not record is `unknown`, never `in` or `out`.
+
+* **In the loop**: `AshAcceptance.AgentRun.Criterion.verdict(criterion, runs)` is
+  pure (no tree, no judge, no network): what a done-condition calls on a final
+  answer. `not_met` names the failed observations, for a repair turn.
+* **In a candidate**: `Compile.run/4` takes `agent: [criteria]` and
+  `agent_runs: [runs]`. A run is used when it has finished and ran the tree
+  being compiled; its atoms (`AshAcceptance.AgentRun.Atoms`) join the
+  evidence, so prose criteria are judged over an agent's work as well. Each run
+  is named in the candidate by its record's digest, and in a certification
+  statement as `ash_acceptance:agent_run/<agent>/<id>`.
+
+A compile needs no journey run. With only prose criteria and `runs: []` it
+makes a **prose-only candidate**: each criterion is `insufficient` (there is
+nothing for a person to review) until a run records evidence for it, or a
+written waiver lets it through.
+
 ## Certifying a candidate
 
 A person reviews, decides, waives and signs; the host stores the rows and

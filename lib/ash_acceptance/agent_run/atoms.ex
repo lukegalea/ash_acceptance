@@ -22,6 +22,7 @@ defmodule AshAcceptance.AgentRun.Atoms do
   """
 
   alias AshAcceptance.AgentRun
+  alias AshAcceptance.AgentRun.Attestation
   alias AshAcceptance.Evidence.Atom, as: EvAtom
 
   @doc "The run's atoms by key."
@@ -34,7 +35,9 @@ defmodule AshAcceptance.AgentRun.Atoms do
     |> Kernel.++(numbered(run.tool_calls, "tool_call", :tool_call, &call_text/1))
     |> Kernel.++(numbered(run.invocations, "invocation", :effect, &invocation_text/1))
     |> Kernel.++(numbered(run.records, "record", :record, &record_text/1))
-    |> Kernel.++(for c <- run.checks || [], do: {"check." <> c["id"], :check, check_text(c), c})
+    |> Kernel.++(
+      for c <- run.checks || [], do: {"check." <> c["id"], :check, check_text(run, c), c}
+    )
     |> Kernel.++(
       numbered(run.changes, "change", :change, &"#{&1["op"] || "changed"} #{&1["path"]}")
     )
@@ -108,13 +111,14 @@ defmodule AshAcceptance.AgentRun.Atoms do
 
   defp record_text(r), do: "wrote #{r["resource"]} #{r["id"]} (#{r["action"] || "write"})"
 
-  defp check_text(c) do
+  defp check_text(run, c) do
     head =
       "#{c["kind"]} check #{c["id"]}: #{c["command"] || "(command not recorded)"} exited #{c["exit"]}"
 
     counts = if c["counts"], do: " " <> AgentRun.canonical(c["counts"]), else: ""
+    attestation = "\n" <> Attestation.describe(run, c)
     output = if is_binary(c["output"]) and c["output"] != "", do: "\n" <> c["output"], else: ""
-    head <> counts <> output
+    head <> counts <> attestation <> output
   end
 
   defp nonblank("", key), do: "(#{key} is empty)"

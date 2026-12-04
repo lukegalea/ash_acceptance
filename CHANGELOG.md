@@ -4,6 +4,8 @@
 
 First version.
 
+Require ash 3.39.1 and update dependencies so `mix hex.audit` is clean: ash (EEF-CVE-2026-126333, EEF-CVE-2026-135701, EEF-CVE-2026-137159, EEF-CVE-2026-140867) and EEF-CVE-2026-140436.
+
 - Attested prose criteria: `Compile.run/4`'s `attestations:` applies to prose
   criteria too. An attestation bound to the criterion's `version` and
   `Compile.wording_hash/1` of its wording makes it kind `attested`, verdict

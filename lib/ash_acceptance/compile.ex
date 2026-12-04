@@ -9,7 +9,10 @@ defmodule AshAcceptance.Compile do
         tree: %{commit: sha, id: tree_sha},
         judge: AshAcceptance.Judge.load!(),
         world: MyApp.Acceptance.EvidenceWorld,
-        attestations: %{"OFF-1/AC-4" => %{"by" => "qa", "at" => "2026-12-01"}},
+        attestations: %{
+          "OFF-1/AC-4" => %{"by" => "qa", "at" => "2026-12-01"},
+          "IMP-1/AC-1" => %{"by" => "qa", "version" => 1, "wording_hash" => AshAcceptance.Compile.wording_hash("...")}
+        },
         prose: [%{"id" => "IMP-1/AC-1", "version" => 1, "wording" => "...", "locales" => ["fr"]}]
       )
       #=> {:ok, %AshAcceptance.Candidate{}} | {:error, %AshAcceptance.Judge.Stop{}} | {:error, message}
@@ -48,6 +51,17 @@ defmodule AshAcceptance.Compile do
   A compile needs no journey run: with only prose criteria and `runs: []` it
   makes a prose-only candidate, each criterion `insufficient` until some run
   records evidence for it.
+
+  ## Attested prose
+
+  A prose criterion can be settled by a person instead of by a run: an
+  attestation in `attestations:` under its id, bound to its `version` and to
+  `wording_hash/1` of its wording, makes it kind `attested` with verdict
+  `attested` (`AshAcceptance.Verdict.attested/1`), and it is not judged. An
+  attestation that names no attester, or is for another version or other
+  wording, does not apply: the criterion is judged as if there were none, and
+  its reasons say why the attestation was set aside. So changing a prose
+  criterion's wording, or bumping its version, needs a new attestation.
 
   ## Stops
 
@@ -239,8 +253,9 @@ defmodule AshAcceptance.Compile do
   Compiles a candidate (see the moduledoc). `opts`: `tree` (`%{commit:, id:}`,
   full SHAs; required), `judge` (an `AshAcceptance.Judge`, or its keyword
   configuration; required), `world`, `attestations` (criterion id =>
-  `%{"by" => ...}`), `prose` (prose criteria: `%{"id", "version", "wording",
-  "locales"}`), `agent` (agent-run criteria, `AshAcceptance.AgentRun.Criterion`),
+  `%{"by" => ...}`; for a prose criterion also `"version"` and
+  `"wording_hash"`, see the moduledoc), `prose` (prose criteria: `%{"id",
+  "version", "wording", "locales"}`), `agent` (agent-run criteria, `AshAcceptance.AgentRun.Criterion`),
   `agent_runs` (`AshAcceptance.AgentRun`).
   """
   @spec run(AshAcceptance.Specs.declared(), map(), [AshAcceptance.Evidence.Run.t()], keyword()) ::
@@ -272,7 +287,7 @@ defmodule AshAcceptance.Compile do
       }
 
       with {:ok, observed} <- judge_criteria(judge, declared, facts, collected, ctx, opts),
-           {:ok, prose} <- judge_prose(judge, prose, collected, ctx) do
+           {:ok, prose} <- judge_prose(judge, prose, collected, ctx, opts[:attestations] || %{}) do
         criteria = observed ++ prose ++ agent_criteria(agent, agents.runs)
 
         {:ok,
@@ -561,53 +576,122 @@ defmodule AshAcceptance.Compile do
     end)
   end
 
-  defp judge_prose(judge, prose, collected, ctx) do
-    used_locales = collected.used |> Enum.map(& &1["locale"]) |> Enum.uniq() |> Enum.sort()
+  @doc """
+  The SHA-256 of a prose criterion's wording, as canonical JSON: what an
+  attestation of it binds (see the moduledoc).
+  """
+  @spec wording_hash(term()) :: String.t()
+  def wording_hash(wording),
+    do: AgentRun.canonical(wording) |> AshAcceptance.Evidence.Atom.sha256()
 
+  defp judge_prose(judge, prose, collected, ctx, attestations) do
     prose
     |> Enum.sort_by(& &1["id"])
     |> Enum.reduce_while({:ok, []}, fn p, {:ok, acc} ->
-      locales = if (p["locales"] || []) == [], do: used_locales, else: Enum.sort(p["locales"])
+      case prose_attestation(p, Map.get(attestations, p["id"])) do
+        {:ok, attestation} ->
+          {:cont, {:ok, acc ++ [attested_prose(p, attestation)]}}
 
-      asks =
-        for locale <- locales do
-          atoms =
-            for {_id, a} <- Enum.sort(collected.atoms),
-                a.locale == locale,
-                a.kind in @prose_kinds,
-                do: a
-
-          {%{
-             kind: :prose,
-             criterion: p["id"],
-             version: p["version"],
-             observation: "prose",
-             claim: Prompts.claim(p["wording"]),
-             locale: locale
-           }, atoms}
-        end
-
-      case cascade_all(judge, asks, %{ctx | never_admit: true}) do
-        {:ok, results} ->
-          entry =
-            %{
-              "id" => p["id"],
-              "kind" => "prose",
-              "version" => p["version"],
-              "status" => "prose",
-              "facts" => [],
-              "contradiction_facts" => [],
-              "judged" => results,
-              "contradictions" => []
-            }
-            |> Map.merge(Verdict.prose(results))
-
-          {:cont, {:ok, acc ++ [Map.put(entry, "evidence", evidence(entry, collected))]}}
-
-        error ->
-          {:halt, error}
+        set_aside ->
+          case judged_prose(judge, p, collected, ctx) do
+            {:ok, entry} -> {:cont, {:ok, acc ++ [set_aside(entry, set_aside)]}}
+            error -> {:halt, error}
+          end
       end
     end)
+  end
+
+  # An attestation applies to a prose criterion only when it names who attests,
+  # and is for the criterion's version and its wording as it stands.
+  defp prose_attestation(_p, nil), do: :none
+
+  defp prose_attestation(p, %{} = attestation) do
+    a = AgentRun.stringify(attestation)
+
+    cond do
+      not AshAcceptance.Gate.written?(a["by"]) ->
+        {:set_aside, "the recorded attestation names no attester"}
+
+      not is_integer(a["version"]) ->
+        {:set_aside, "the recorded attestation names no version"}
+
+      a["version"] != p["version"] ->
+        {:set_aside,
+         "the recorded attestation is for version #{a["version"]}, not version #{p["version"]}"}
+
+      a["wording_hash"] != wording_hash(p["wording"]) ->
+        {:set_aside, "the recorded attestation is for other wording than the criterion's"}
+
+      true ->
+        {:ok,
+         a
+         |> Map.take(["by", "at", "version", "wording_hash"])
+         |> Map.reject(fn {_k, v} -> is_nil(v) end)}
+    end
+  end
+
+  defp prose_attestation(_p, other),
+    do: {:set_aside, "the recorded attestation is not a map (#{inspect(other)})"}
+
+  defp attested_prose(p, attestation) do
+    %{
+      "id" => p["id"],
+      "kind" => "attested",
+      "version" => p["version"],
+      "status" => "prose",
+      "attestation" => attestation,
+      "facts" => [],
+      "contradiction_facts" => [],
+      "judged" => [],
+      "contradictions" => [],
+      "evidence" => %{}
+    }
+    |> Map.merge(Verdict.attested(attestation))
+  end
+
+  defp set_aside(entry, :none), do: entry
+
+  defp set_aside(entry, {:set_aside, reason}),
+    do: Map.update!(entry, "reasons", &(&1 ++ [reason <> ", so it does not apply"]))
+
+  defp judged_prose(judge, p, collected, ctx) do
+    used_locales = collected.used |> Enum.map(& &1["locale"]) |> Enum.uniq() |> Enum.sort()
+    locales = if (p["locales"] || []) == [], do: used_locales, else: Enum.sort(p["locales"])
+
+    asks =
+      for locale <- locales do
+        atoms =
+          for {_id, a} <- Enum.sort(collected.atoms),
+              a.locale == locale,
+              a.kind in @prose_kinds,
+              do: a
+
+        {%{
+           kind: :prose,
+           criterion: p["id"],
+           version: p["version"],
+           observation: "prose",
+           claim: Prompts.claim(p["wording"]),
+           locale: locale
+         }, atoms}
+      end
+
+    with {:ok, results} <- cascade_all(judge, asks, %{ctx | never_admit: true}) do
+      entry =
+        %{
+          "id" => p["id"],
+          "kind" => "prose",
+          "version" => p["version"],
+          "status" => "prose",
+          "facts" => [],
+          "contradiction_facts" => [],
+          "judged" => results,
+          "contradictions" => []
+        }
+        |> Map.merge(Verdict.prose(results))
+
+      {:ok, Map.put(entry, "evidence", evidence(entry, collected))}
+    end
   end
 
   # Every atom some criterion's evidence names, as JSON data.

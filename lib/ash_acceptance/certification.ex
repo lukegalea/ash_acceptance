@@ -53,8 +53,9 @@ defmodule AshAcceptance.Certification do
   attestations are the candidate and each run manifest it used, by digest;
   `verificationResult` is `PASSED`; and a `certification` extension names the
   approvers, the author, every waiver (criterion, reason, by) and decision,
-  every criterion's verdict, every evidence atom's digest, and the model,
-  prompt and band-table versions. It carries no cryptographic signature: the
+  every criterion's verdict, every attested prose criterion with its attester
+  (`attestations`), every evidence atom's digest, and the model, prompt and
+  band-table versions. It carries no cryptographic signature: the
   approvals are the host's recorded signatures, and the statement is the
   export of them, checked by `verify_statement/3`.
 
@@ -393,6 +394,7 @@ defmodule AshAcceptance.Certification do
             candidate
             |> Review.effective(decisions)
             |> Enum.map(&Map.take(&1, ["id", "version", "hash", "candidate_verdict", "verdict"])),
+          "attestations" => attestations(candidate),
           "evidence" => Candidate.evidence(candidate),
           "versions" => %{
             "models" => judge["components"],
@@ -403,6 +405,21 @@ defmodule AshAcceptance.Certification do
         }
       }
     }
+  end
+
+  # Every prose criterion a person attested: who, when, and the version and
+  # wording they attested (`AshAcceptance.Compile`'s attested prose).
+  defp attestations(candidate) do
+    for %{"verdict" => "attested", "attestation" => %{} = a} = c <- candidate["criteria"] do
+      %{
+        "criterion" => c["id"],
+        "version" => a["version"],
+        "wording_hash" => a["wording_hash"],
+        "by" => a["by"],
+        "at" => a["at"]
+      }
+    end
+    |> Enum.sort_by(& &1["criterion"])
   end
 
   defp input_attestations(candidate) do
@@ -440,7 +457,8 @@ defmodule AshAcceptance.Certification do
   verifies; the subject is its tree; its candidate and run digests are the
   candidate's; every evidence digest is the candidate's (none missing, none
   added, none changed); its decisions, waivers and signing digest are the
-  stored ones, and every stored signature binds that digest; there are at
+  stored ones, and every stored signature binds that digest; its attested
+  prose criteria and their attesters are the candidate's; there are at
   least two distinct approvers, none of them the author; and it names the
   candidate's model, prompt and band-table versions. `opts`: `manifests`, a
   map of run uri (as in `inputAttestations`) to the SHA-256 of the manifest
@@ -491,6 +509,10 @@ defmodule AshAcceptance.Certification do
       {Enum.map(c["decisions"] || [], &Map.delete(&1, "criterion")) != content["decisions"],
        "its decisions are not the recorded ones"},
       {c["waivers"] != content["waivers"], "its waivers are not the recorded ones"},
+      # A statement written before attested prose existed has no `attestations`;
+      # its candidate cannot have any either.
+      {Map.get(c, "attestations", []) != attestations(candidate),
+       "its attestations are not the candidate's attested criteria"},
       {c["signingDigest"] != digest, "its signing digest is not the digest of what was signed"},
       {Enum.any?(cert[:signatures] || [], &(&1["signing_digest"] != digest)) or
          Enum.sort(approvers) != Enum.sort(Enum.map(cert[:signatures] || [], & &1["by"])),

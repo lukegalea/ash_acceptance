@@ -6,6 +6,14 @@ First version.
 
 Require ash 3.39.1 and update dependencies so `mix hex.audit` is clean: ash (EEF-CVE-2026-126333, EEF-CVE-2026-135701, EEF-CVE-2026-137159, EEF-CVE-2026-140867) and EEF-CVE-2026-140436.
 
+- Attested prose criteria: `Compile.run/4`'s `attestations:` applies to prose
+  criteria too. An attestation bound to the criterion's `version` and
+  `Compile.wording_hash/1` of its wording makes it kind `attested`, verdict
+  `attested`, unjudged; one that names no attester or is for another version
+  or other wording is set aside, with the reason. The certification statement
+  lists attested prose criteria with their attesters (`attestations`), and
+  `verify_statement/3` checks them.
+
 - Agent runs as evidence:
   - `AshAcceptance.AgentRun`: one agent run, normalized (absent is not empty);
     `AgentRun.Source`, the behaviour a host reads its runs through, and

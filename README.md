@@ -272,8 +272,37 @@ A field the run did not record is `unknown`, never `in` or `out`.
 
 A compile needs no journey run. With only prose criteria and `runs: []` it
 makes a **prose-only candidate**: each criterion is `insufficient` (there is
-nothing for a person to review) until a run records evidence for it, or a
-written waiver lets it through.
+nothing for a person to review) until a run records evidence for it, a person
+attests it, or a written waiver lets it through.
+
+### Attesting a prose criterion
+
+A prose criterion a person checked is attested, not waived. The attestation
+goes in `attestations:` under the criterion's id, bound to its version and its
+wording:
+
+```elixir
+AshAcceptance.Compile.run(declared, journeys, runs,
+  tree: tree,
+  judge: judge,
+  prose: [%{"id" => "SEC-1/AC-1", "version" => 2, "wording" => wording}],
+  attestations: %{
+    "SEC-1/AC-1" => %{
+      "by" => "qa-lead",
+      "at" => "2026-12-04T09:00:00Z",
+      "version" => 2,
+      "wording_hash" => AshAcceptance.Compile.wording_hash(wording)
+    }
+  }
+)
+```
+
+The criterion is then kind `attested`, verdict `attested`, and is not judged;
+the gate passes it without a waiver, and the certification statement lists it
+with its attester (`attestations`). An attestation that names no attester, or
+is for another version or other wording, is set aside: the criterion is judged
+as if there were none, and its reasons say why. Changing the wording needs a
+new attestation.
 
 ## Certifying a candidate
 
@@ -306,7 +335,8 @@ candidate's JSON data and the rows the host passes in.
   a SLSA Verification Summary predicate over the tree, naming the candidate and
   run manifests as input attestations, and a `certification` extension with the
   approvers, the author, each waiver (criterion, reason, by), each decision,
-  every criterion's verdict, every evidence digest, and the model, prompt and
+  every criterion's verdict, each attested prose criterion with its attester,
+  every evidence digest, and the model, prompt and
   band-table versions. `Certification.verify_statement/3` checks it against the
   stored candidate, decisions, waivers and signatures (and the stored run
   manifests, when given). It is an export of the recorded approvals, not a

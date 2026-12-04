@@ -166,6 +166,13 @@ defmodule AshAcceptance.AgentRun do
           do: "a check needs an id, a kind (compile, test or probe) and its exit status"
     )
     |> Kernel.++(
+      # Each check becomes the atom `check.<id>`: a repeated id would collapse two
+      # checks into one atom, so the evidence would not pin every check read.
+      for {id, n} <- Enum.frequencies(for(%{"id" => id} <- run.checks || [], do: id)),
+          n > 1,
+          do: "check ids must be unique (#{inspect(id)} appears #{n} times)"
+    )
+    |> Kernel.++(
       for %{} = c <- run.changes || [],
           not is_binary(c["path"]),
           do: "a change needs its path"

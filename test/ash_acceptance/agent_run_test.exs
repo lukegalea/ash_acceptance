@@ -116,6 +116,22 @@ defmodule AshAcceptance.AgentRunTest do
       assert Enum.any?(problems, &(&1 =~ "a change needs its path"))
     end
 
+    test "refuses two checks with the same id: each check is one atom the evidence pins" do
+      assert {:error, [problem]} =
+               AgentRun.new(%{
+                 "id" => "r",
+                 "agent" => "a",
+                 "status" => "completed",
+                 "checks" => [
+                   %{"id" => "suite", "kind" => "test", "exit" => 1},
+                   %{"id" => "suite", "kind" => "test", "exit" => 0}
+                 ]
+               })
+
+      assert problem =~ "check ids must be unique"
+      assert problem =~ ~s("suite")
+    end
+
     test "its digest is stable and changes with what it recorded" do
       assert AgentRun.digest(run()) == AgentRun.digest(run())
       refute AgentRun.digest(run()) == AgentRun.digest(run(%{"step_count" => 5}))

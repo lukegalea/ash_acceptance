@@ -7,6 +7,9 @@ defmodule AshAcceptance.Dsl.Criterion do
   an interaction journeys can perform), where (`locale`, `across stacks:`), and how
   it is evidenced: `observe` blocks, or `attested by:` a person. It never names a
   journey: `AshAcceptance.Plan` computes which journey steps can evidence it.
+
+  A `deterministic` criterion is decided by its deterministic observations alone:
+  no `judged` observation, and no judged contradiction search.
   """
 
   defstruct [
@@ -23,6 +26,7 @@ defmodule AshAcceptance.Dsl.Criterion do
     :retired,
     :__identifier__,
     version: 1,
+    deterministic: false,
     observe: [],
     __spark_metadata__: nil
   ]
@@ -41,6 +45,7 @@ defmodule AshAcceptance.Dsl.Criterion do
           locale: atom() | [atom()] | nil,
           across: keyword() | nil,
           observe: [AshAcceptance.Dsl.Observe.t()],
+          deterministic: boolean(),
           attested: keyword() | nil,
           retired: String.t() | nil
         }

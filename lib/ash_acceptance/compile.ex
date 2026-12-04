@@ -82,6 +82,18 @@ defmodule AshAcceptance.Compile do
   compile with `{:error, %AshAcceptance.Judge.Stop{}}`, naming the stage and
   the reason. Nothing falls back, and no candidate is built: a compile that
   stopped has no partial candidate to mistake for a complete one.
+
+  ## Deterministic criteria
+
+  A criterion declared `deterministic true` is decided by its deterministic
+  facts alone: it has no `judged` observation (refused when its module
+  compiles), and the judge does not search the evidence for a contradiction of
+  it. Its deterministic contradiction search (`untranslated` on the other
+  evidence steps of its surfaces) still runs. When no criterion is asked of the
+  judge (every observed one is deterministic, retired, attested or unreachable,
+  and every prose one is attested), the compile neither loads nor readies the
+  judge, `judge:` may be `nil`, and the candidate's `versions` name no judge.
+  When any criterion is asked of it, the judge is required as above.
   """
 
   alias AshAcceptance.{AgentRun, Candidate, Cascade, EvidenceRecord, Info, Judge, Plan, Verdict}
@@ -284,7 +296,9 @@ defmodule AshAcceptance.Compile do
     agent = opts[:agent] || []
     record_criteria = opts[:record_criteria] || []
 
-    with {:ok, judge} <- judge(opts[:judge]),
+    judge_needed? = judge_needed?(declared, journeys, prose, opts[:attestations] || %{})
+
+    with {:ok, judge} <- judge(opts[:judge], judge_needed?),
          :ok <- prose_ids(prose, declared),
          :ok <- agent_ids(agent, prose, declared),
          :ok <- record_criterion_ids(record_criteria, agent, prose, declared),
@@ -292,7 +306,7 @@ defmodule AshAcceptance.Compile do
          {:ok, collected} <- Collect.collect(runs, tree, journeys),
          {:ok, agents} <- collect_agent_runs(opts[:agent_runs] || [], tree),
          {:ok, records} <- collect_evidence_records(opts[:evidence_records] || [], now),
-         {:ok, judge} <- Judge.ready(judge) do
+         {:ok, judge} <- ready(judge) do
       facts = facts(declared, journeys, collected, opts)
 
       collected = %{
@@ -329,11 +343,34 @@ defmodule AshAcceptance.Compile do
     end
   end
 
-  defp judge(%Judge{} = judge), do: {:ok, judge}
-  defp judge(config) when is_list(config), do: Judge.load(config)
+  # A compile whose criteria are all decided without a judge neither loads nor
+  # readies one, so it makes no call, and its candidate names no judge.
+  defp judge(_judge, false), do: {:ok, nil}
+  defp judge(%Judge{} = judge, true), do: {:ok, judge}
+  defp judge(config, true) when is_list(config), do: Judge.load(config)
 
-  defp judge(nil),
+  defp judge(nil, true),
     do: {:error, Stop.new(:config, :not_configured, "no judge was given to the compile")}
+
+  defp ready(nil), do: {:ok, nil}
+  defp ready(%Judge{} = judge), do: Judge.ready(judge)
+
+  # Whether any criterion is asked of the judge: an observed one that is not
+  # deterministic (retired, attested and unreachable ones are not asked), or a
+  # prose one no attestation settles.
+  defp judge_needed?(declared, journeys, prose, attestations) do
+    observed? =
+      declared
+      |> Plan.plan(journeys)
+      |> Map.fetch!("criteria")
+      |> Enum.any?(fn entry ->
+        entry["status"] not in ["retired", "attested", "unreachable"] and
+          declared[entry["id"]].ir["deterministic"] != true
+      end)
+
+    observed? or
+      Enum.any?(prose, &(not match?({:ok, _}, prose_attestation(&1, attestations[&1["id"]]))))
+  end
 
   defp prose_ids(prose, declared) do
     ids = Enum.map(prose, & &1["id"])
@@ -530,7 +567,7 @@ defmodule AshAcceptance.Compile do
       "ir_format" => AshAcceptance.Ir.format(),
       "plan_format" => 1,
       "ash_acceptance" => to_string(Application.spec(:ash_acceptance, :vsn) || "dev"),
-      "judge" => Judge.versions(judge)
+      "judge" => judge && Judge.versions(judge)
     }
   end
 
@@ -584,7 +621,7 @@ defmodule AshAcceptance.Compile do
 
       _observed ->
         with {:ok, judged} <- judged(judge, ir, f, ctx),
-             {:ok, contradictions} <- contradictions(judge, ir, f, collected, ctx) do
+             {:ok, contradictions} <- judged_contradictions(judge, ir, f, collected, ctx) do
           verdict =
             Verdict.observed(%{
               plan: f.plan,
@@ -634,6 +671,14 @@ defmodule AshAcceptance.Compile do
 
     cascade_all(judge, asks, ctx)
   end
+
+  # A deterministic criterion is decided by its facts: the judge searches for no
+  # contradiction of it (the deterministic search, in its facts, still runs).
+  defp judged_contradictions(_judge, %{"deterministic" => true}, _f, _collected, _ctx),
+    do: {:ok, []}
+
+  defp judged_contradictions(judge, ir, f, collected, ctx),
+    do: contradictions(judge, ir, f, collected, ctx)
 
   # Per locale, the criterion's persona on its surfaces, in every evidence run.
   defp contradictions(judge, ir, f, collected, ctx) do

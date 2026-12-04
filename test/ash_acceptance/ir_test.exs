@@ -109,6 +109,15 @@ defmodule AshAcceptance.IrTest do
     assert {_ir, ^hash} = compiled(criterion(~s|retired "Superseded."\n| <> @blocks))
   end
 
+  test "deterministic is in the IR and its hash only when set" do
+    {ir, hash} = compiled(criterion(@blocks))
+    refute Map.has_key?(ir, "deterministic")
+    {ir, deterministic} = compiled(criterion("deterministic true\n" <> @blocks))
+    assert ir["deterministic"] == true
+    refute deterministic == hash
+    assert {_ir, ^hash} = compiled(criterion("deterministic false\n" <> @blocks))
+  end
+
   test "locales come from the item unless the criterion names its own" do
     {ir, _hash} = compiled(criterion(@blocks))
     assert ir["locales"] == ["en"]

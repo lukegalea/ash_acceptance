@@ -14,6 +14,8 @@ defmodule AshAcceptance.Transformers.CheckCriteria do
       `act` naming other than exactly one;
     * an observation naming a fixture its criterion does not name, or a key two of
       its fixtures share;
+    * a `deterministic` criterion that does not observe, or that has a `judged`
+      observation;
     * a `cell` with other than exactly one of `equals`, `includes`, `matches`; a
       `text` with none of `includes`, `includes_all`, `excludes`; two `judged`
       with one name; `across stacks: []`.
@@ -88,6 +90,7 @@ defmodule AshAcceptance.Transformers.CheckCriteria do
     [
       id(c, item_ids),
       evidenced(c),
+      deterministic(c),
       matched(c),
       act(c, kinds),
       across(c)
@@ -115,6 +118,18 @@ defmodule AshAcceptance.Transformers.CheckCriteria do
     do: ["it has neither `observe` nor `attested`, so nothing could ever evidence it"]
 
   defp evidenced(_criterion), do: []
+
+  defp deterministic(%Criterion{deterministic: true, observe: []}),
+    do: ["it is deterministic, so it needs `observe`: its observations are what decide it"]
+
+  defp deterministic(%Criterion{deterministic: true, observe: blocks}) do
+    for %{observations: observations} <- blocks,
+        %Observation{kind: :judged, name: name} <- observations,
+        do:
+          "it is deterministic, so it cannot have `judged` #{inspect(name)}: a judged answer is not a deterministic fact"
+  end
+
+  defp deterministic(_criterion), do: []
 
   defp matched(%Criterion{observe: []}), do: []
 

@@ -353,6 +353,85 @@ defmodule AshAcceptance.CompileTest do
     assert msg =~ "reuse"
   end
 
+  describe "deterministic criteria" do
+    defp deterministic, do: declared([AshAcceptance.Test.DeterministicSpec])
+
+    test "compile with no judge, and are met on their facts alone" do
+      {:ok, candidate} =
+        compile([revoke("en"), revoke("fr")], declared: deterministic(), judge: nil)
+
+      c = by_id(candidate)
+      assert c["DET-1/AC-1"]["verdict"] == "met"
+      assert c["DET-1/AC-2"]["verdict"] == "met"
+      assert c["DET-1/AC-1"]["contradictions"] == []
+      assert [reason] = c["DET-1/AC-1"]["reasons"]
+      assert reason =~ "no judged contradiction search"
+      assert candidate.versions["judge"] == nil
+      assert Candidate.verify(candidate) == :ok
+      assert {:ok, _} = Gate.check(Candidate.to_json(candidate))
+    end
+
+    test "a judge given to the compile is neither loaded nor called" do
+      raising =
+        for stage <- [:embedder, :reranker, :decider, :verdicter],
+            do: {stage, {AshAcceptance.Test.RaisingJudge, []}}
+
+      {:ok, candidate} =
+        compile([revoke("en"), revoke("fr")],
+          declared: deterministic(),
+          judge: raising ++ [ledger: {AshAcceptance.Test.MemoryLedger, pid: self()}]
+        )
+
+      assert by_id(candidate)["DET-1/AC-1"]["verdict"] == "met"
+      assert drain_ledger() == []
+    end
+
+    test "a fact that does not hold is not met" do
+      {:ok, candidate} =
+        compile(
+          [revoke("en", deactivate_data_model: data_model(people_en("active"))), revoke("fr")],
+          declared: deterministic(),
+          judge: nil
+        )
+
+      assert by_id(candidate)["DET-1/AC-1"]["verdict"] == "not_met"
+      assert by_id(candidate)["DET-1/AC-2"]["verdict"] == "met"
+    end
+
+    test "a fact that is unknown is insufficient, never met" do
+      {:ok, candidate} =
+        compile([revoke("en"), revoke("fr")], declared: deterministic(), judge: nil, world: nil)
+
+      assert by_id(candidate)["DET-1/AC-1"]["verdict"] == "insufficient"
+    end
+
+    test "beside a criterion the judge decides, the judge is still required" do
+      declared =
+        declared([AshAcceptance.Test.DeterministicSpec, AshAcceptance.Test.OffboardingSpec])
+
+      assert {:error, %Stop{reason: :not_configured}} =
+               compile([revoke("en"), revoke("fr")], declared: declared, judge: nil)
+
+      {:ok, candidate} = compile([revoke("en"), revoke("fr")], declared: declared)
+      c = by_id(candidate)
+      assert c["DET-1/AC-1"]["contradictions"] == []
+      assert c["OFF-1/AC-1"]["contradictions"] != []
+    end
+
+    test "a prose criterion no attestation settles needs the judge" do
+      prose = [
+        %{"id" => "IMP-1/AC-1", "version" => 1, "wording" => "It is clear.", "locales" => []}
+      ]
+
+      assert {:error, %Stop{reason: :not_configured}} =
+               compile([revoke("en"), revoke("fr")],
+                 declared: deterministic(),
+                 judge: nil,
+                 prose: prose
+               )
+    end
+  end
+
   test "re-running gives the same candidate, byte for byte" do
     {:ok, a} = compile([revoke("en"), revoke("fr")])
     {:ok, b} = compile([revoke("fr"), revoke("en")])

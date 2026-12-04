@@ -285,6 +285,16 @@ defmodule AshAcceptance.Dsl do
         type: {:keyword_list, [stacks: [type: {:list, :atom}, required: true]]},
         doc: "`stacks:`: evidence must come from runs on every one."
       ],
+      deterministic: [
+        type: :boolean,
+        default: false,
+        doc: """
+        `true`: it is decided by its deterministic observations alone. It may have
+        no `judged` observation, the judge does not search the evidence for a
+        contradiction of it, and a compile whose every criterion is deterministic
+        needs no judge. Part of its hash.
+        """
+      ],
       attested: [
         type:
           {:keyword_list,

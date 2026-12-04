@@ -17,6 +17,13 @@ Require ash 3.39.1 and update dependencies so `mix hex.audit` is clean: ash (EEF
   statement names each record by URI and digest, and `verify_statement/3`
   checks it when given. No new dependency.
 
+- A declared `attested` criterion is settled only by an attestation that
+  names its attester (`"by"`, written text) and, when it names a
+  `"version"`, is for the criterion's version. An attestation with no or a
+  blank attester, a version that is not a number or another version, or one
+  that is not a map, is set aside with the reason, and the criterion stays
+  `insufficient`. Before, any non-empty map settled it.
+
 - Attested prose criteria: `Compile.run/4`'s `attestations:` applies to prose
   criteria too. An attestation bound to the criterion's `version` and
   `Compile.wording_hash/1` of its wording makes it kind `attested`, verdict

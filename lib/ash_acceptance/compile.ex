@@ -267,8 +267,10 @@ defmodule AshAcceptance.Compile do
   Compiles a candidate (see the moduledoc). `opts`: `tree` (`%{commit:, id:}`,
   full SHAs; required), `judge` (an `AshAcceptance.Judge`, or its keyword
   configuration; required), `world`, `attestations` (criterion id =>
-  `%{"by" => ...}`; for a prose criterion also `"version"` and
-  `"wording_hash"`, see the moduledoc), `prose` (prose criteria: `%{"id",
+  `%{"by" => ...}`, which must name the attester; for a declared `attested`
+  criterion an optional `"version"` must be the criterion's; for a prose
+  criterion also `"version"` and `"wording_hash"`, see the moduledoc; an
+  attestation that does not apply is set aside with the reason), `prose` (prose criteria: `%{"id",
   "version", "wording", "locales"}`), `agent` (agent-run criteria, `AshAcceptance.AgentRun.Criterion`),
   `agent_runs` (`AshAcceptance.AgentRun`), `record_criteria`
   (`AshAcceptance.EvidenceRecord.Criterion`), `evidence_records`
@@ -573,7 +575,9 @@ defmodule AshAcceptance.Compile do
 
       "attested" ->
         {:ok,
-         base |> Map.put("kind", "attested") |> Map.merge(Verdict.attested(attestations[id]))}
+         base
+         |> Map.put("kind", "attested")
+         |> Map.merge(declared_attestation(ir, attestations[id]))}
 
       "unreachable" ->
         {:ok, Map.merge(base, Verdict.observed(%{plan: f.plan}))}
@@ -728,6 +732,40 @@ defmodule AshAcceptance.Compile do
 
   defp prose_attestation(_p, other),
     do: {:set_aside, "the recorded attestation is not a map (#{inspect(other)})"}
+
+  # A declared `attested` criterion's attestation applies only when it names
+  # who attests and, when it names a version, is for the criterion's version.
+  # Otherwise it is set aside with the reason and the criterion stays
+  # insufficient: an attestation that cannot say who vouched, or vouched for
+  # another version, is no attestation.
+  defp declared_attestation(_ir, nil), do: Verdict.attested(nil)
+
+  defp declared_attestation(ir, %{} = attestation) do
+    a = AgentRun.stringify(attestation)
+
+    cond do
+      not AshAcceptance.Gate.written?(a["by"]) ->
+        set_aside_attestation("the recorded attestation names no attester")
+
+      Map.has_key?(a, "version") and not is_integer(a["version"]) ->
+        set_aside_attestation("the recorded attestation names no version")
+
+      Map.has_key?(a, "version") and a["version"] != ir["version"] ->
+        set_aside_attestation(
+          "the recorded attestation is for version #{a["version"]}, not version #{ir["version"]}"
+        )
+
+      true ->
+        Verdict.attested(a)
+    end
+  end
+
+  defp declared_attestation(_ir, other),
+    do: set_aside_attestation("the recorded attestation is not a map (#{inspect(other)})")
+
+  defp set_aside_attestation(reason) do
+    Map.update!(Verdict.attested(nil), "reasons", &(&1 ++ [reason <> ", so it does not apply"]))
+  end
 
   defp attested_prose(p, attestation) do
     %{

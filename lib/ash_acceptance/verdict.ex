@@ -8,7 +8,7 @@ defmodule AshAcceptance.Verdict do
   | `not_met` | any observation is admitted `out` (a deterministic `out`, an admitted judged `contradicts`), or the contradiction search found an admitted contradiction in any first-attempt run of the tree |
   | `insufficient` | an observation is unknown, a judged result is insufficient, a locale or stack it needs has no first-attempt run, or the plan is partial |
   | `review` | otherwise, a judged result (or a judged contradiction) waits on a person: every judged result is `review` until a certified band admits it |
-  | `attested` | an attested criterion with a recorded attestation (else `insufficient`) |
+  | `attested` | an attested criterion with a recorded attestation (else `insufficient`), or a prose criterion with an attestation of its current version and wording |
   | `unreachable` | the plan found no journey step that can evidence it; never `met` |
   | `retired` | it no longer counts |
 

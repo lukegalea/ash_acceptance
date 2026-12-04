@@ -23,6 +23,11 @@
   semantic, always with a `question`. A judged answer is never a pass on its own.
 - A criterion that cannot run in CI is `attested by:` a role, with no `observe`.
   It plans as `attested`, never as covered.
+- A prose criterion a person checked is attested, not waived: pass the
+  attestation in `attestations:` with the criterion's `version` and
+  `AshAcceptance.Compile.wording_hash/1` of its wording, computed when the
+  person attests. Never recompute the hash from the current wording to keep an
+  old attestation alive after the wording changed.
 - Run `mix ash_acceptance.plan --check`, `mix ash_acceptance.lock --check` and
   `mix ash_acceptance.export --sdlc --check` in CI. `unreachable` and `partial`
   fail the plan check: unknown is not pass. Fix them by adding or changing a

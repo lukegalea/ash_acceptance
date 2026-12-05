@@ -31,7 +31,7 @@ defmodule AshAcceptance.AgentRun do
   | `invocations` | every effectful call it requested: `target`, `args`, `approval_mode`, `status` |
   | `records` | the records it wrote: `resource`, `id`, `action` |
   | `refs` | the references its tools returned (what an answer may cite) |
-  | `checks` | code checks a host ran on its result, outside the agent's tools: `id`, `kind` (`compile`, `test`, `probe`), `command`, `exit`, `output`, `counts`, and its attestation: `commit_sha`, `ci_run_id`, `ci_result`, `environment` (`AshAcceptance.AgentRun.Attestation`) |
+  | `checks` | code checks a host ran on its result, outside the agent's tools: `id`, `kind` (`compile`, `test`, `probe`), `command`, `exit`, `output`, `counts`, and its attestation: `ci` (the CI job that ran it, as `AshJourneys.CiJob` records one) and `environment` (`test`, `staging` or `operated`) (`AshAcceptance.AgentRun.Attestation`) |
   | `changes` | the files it changed: `path`, `op` |
 
   **Absent is not empty.** A field the host did not record is `nil`, and an

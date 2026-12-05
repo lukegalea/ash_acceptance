@@ -33,8 +33,9 @@ defmodule AshAcceptance.AgentRun.Observe do
   model called it; either matches. `compile`, `test` and `probe` read the run's
   `checks` of that kind, or the one whose id is `check`; every one read must
   hold. With `"attested" => true`, each check read must also be attested to a
-  release (`AshAcceptance.AgentRun.Attestation`: its commit, CI run and result,
-  and environment); one that is not reads `unknown`, so a criterion can demand
+  release (`AshAcceptance.AgentRun.Attestation`: the CI job that ran it, which
+  tested the run's tree and concluded as the check did on its first attempt, and
+  its environment class); one that is not reads `unknown`, so a criterion can demand
   CI evidence rather than a check the host ran on its own. Path patterns are globs: `*` within a segment, `**` across segments.
 
   `args` values are compared as given, or with a matcher: `%{"$contains" => text}`

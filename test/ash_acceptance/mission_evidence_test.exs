@@ -13,9 +13,24 @@ defmodule AshAcceptance.MissionEvidenceTest do
   alias AshAcceptance.MissionEvidence
 
   @commit String.duplicate("a", 40)
-  @other String.duplicate("c", 40)
+  @squash String.duplicate("d", 40)
+  @other_tree String.duplicate("c", 40)
   @tree_id String.duplicate("b", 40)
   @at ~U[2026-12-04 10:00:00Z]
+
+  defp ci(overrides \\ %{}) do
+    Map.merge(
+      %{
+        "run_id" => 9001,
+        "job" => "test",
+        "job_id" => 77,
+        "conclusion" => "success",
+        "attempt" => 1,
+        "tree" => @tree_id
+      },
+      overrides
+    )
+  end
 
   defp attested(overrides \\ %{}) do
     Map.merge(
@@ -24,10 +39,8 @@ defmodule AshAcceptance.MissionEvidenceTest do
         "kind" => "test",
         "exit" => 0,
         "counts" => %{"tests" => 12, "failures" => 0},
-        "commit_sha" => @commit,
-        "ci_run_id" => "9001",
-        "ci_result" => "pass",
-        "environment" => "production"
+        "ci" => ci(),
+        "environment" => "operated"
       },
       overrides
     )
@@ -46,46 +59,67 @@ defmodule AshAcceptance.MissionEvidenceTest do
   end
 
   describe "attestation" do
-    test "a check with its commit, CI run and result, and environment is attested" do
+    test "a check whose CI job tested the run's tree on its first attempt is attested" do
       r = run([attested()])
 
       assert {:attested,
               %{
-                "commit_sha" => @commit,
-                "ci_run_id" => "9001",
-                "ci_result" => "pass",
-                "environment" => "production"
+                "ci" => %{"run_id" => 9001, "job" => "test", "conclusion" => "success"},
+                "tree" => @tree_id,
+                "environment" => "operated"
               }} = Attestation.of(r, hd(r.checks))
     end
 
     test "a check the host ran on its own is recorded, but not attested" do
       r = run([%{"id" => "suite", "kind" => "test", "exit" => 0}])
       assert {:unattested, reasons} = Attestation.of(r, hd(r.checks))
-      assert "no commit is recorded" in reasons
-      assert "no CI run is recorded" in reasons
-      assert "no CI result is recorded" in reasons
+      assert "no CI job is recorded" in reasons
       assert "no environment is recorded" in reasons
     end
 
-    test "a check of another commit says nothing about the run's code" do
-      r = run([attested(%{"commit_sha" => @other})])
+    test "a CI job of another tree says nothing about the run's code" do
+      r = run([attested(%{"ci" => ci(%{"tree" => @other_tree})})])
       assert {:unattested, [reason]} = Attestation.of(r, hd(r.checks))
-      assert reason =~ "not the run's commit"
+      assert reason =~ "not the run's tree"
     end
 
-    test "a CI result that disagrees with the check's exit is not an attestation" do
+    test "trees, not commits: a squash commit with the same tree is still the run's code" do
+      r = run([attested()], %{"tree" => %{"commit" => @squash, "id" => @tree_id}})
+      assert Attestation.attested?(r, hd(r.checks))
+    end
+
+    test "a run that recorded no tree has nothing to match its checks against" do
+      r = run([attested()], %{"tree" => nil})
+      assert {:unattested, [reason]} = Attestation.of(r, hd(r.checks))
+      assert reason =~ "recorded no source tree"
+    end
+
+    test "a job that passed on a retry is not an attestation (CiJob's first-attempt rule)" do
+      r = run([attested(%{"ci" => ci(%{"attempt" => 2})})])
+      assert {:unattested, [reason]} = Attestation.of(r, hd(r.checks))
+      assert reason =~ "attempt 2"
+    end
+
+    test "a CI conclusion that disagrees with the check's exit is not an attestation" do
       r = run([attested(%{"exit" => 1})])
       assert {:unattested, [reason]} = Attestation.of(r, hd(r.checks))
-      assert reason =~ "disagrees"
+      assert reason =~ "concluded success"
 
-      # A failing check attested as failing is attested: it is evidence of a failure.
-      failed = run([attested(%{"exit" => 1, "ci_result" => "fail"})])
+      passing = run([attested(%{"ci" => ci(%{"conclusion" => "failure"})})])
+      assert {:unattested, [reason]} = Attestation.of(passing, hd(passing.checks))
+      assert reason =~ "concluded failure"
+
+      # A failing check whose job failed on its first attempt is attested: it is
+      # evidence of a failure.
+      failed = run([attested(%{"exit" => 1, "ci" => ci(%{"conclusion" => "failure"})})])
       assert Attestation.attested?(failed, hd(failed.checks))
     end
 
-    test "an integer CI run id is read as text" do
-      r = run([attested(%{"ci_run_id" => 42})])
-      assert {:attested, %{"ci_run_id" => "42"}} = Attestation.of(r, hd(r.checks))
+    test "the environment is a class from the journeys vocabulary, not free text" do
+      assert Attestation.environments() == ["test", "staging", "operated"]
+      r = run([attested(%{"environment" => "eval"})])
+      assert {:unattested, [reason]} = Attestation.of(r, hd(r.checks))
+      assert reason =~ "environment is not one of test, staging, operated"
     end
 
     test "a malformed attestation field is a problem of the record" do
@@ -94,21 +128,27 @@ defmodule AshAcceptance.MissionEvidenceTest do
                  "id" => "r",
                  "agent" => "a",
                  "status" => "completed",
-                 "checks" => [attested(%{"commit_sha" => "abc", "ci_result" => "green"})]
+                 "checks" => [
+                   attested(%{
+                     "ci" => ci(%{"tree" => "abc", "attempt" => 0}),
+                     "environment" => "production"
+                   })
+                 ]
                })
 
-      assert "a check's commit_sha must be a full SHA" in problems
-      assert "a check's ci_result must be pass or fail" in problems
+      assert "a check's ci: its CI job's attempt must be a positive integer" in problems
+      assert "a check's ci: its CI job's tree must be a full git tree SHA" in problems
+      assert "a check's environment must be one of test, staging, operated" in problems
     end
 
     test "the check's atom says how it is attested" do
       atom = Atoms.of(run([attested()]))["check.suite"]
 
       assert atom.text =~
-               "attested: commit aaaaaaaaaaaa, CI run 9001 pass, environment production"
+               ~s(attested: CI job "test" (job 77 of CI run 9001) success on tree bbbbbbbbbbbb, environment operated)
 
       bare = Atoms.of(run([%{"id" => "suite", "kind" => "test", "exit" => 0}]))["check.suite"]
-      assert bare.text =~ "not attested: no commit is recorded"
+      assert bare.text =~ "not attested: no CI job is recorded"
     end
   end
 
@@ -176,9 +216,9 @@ defmodule AshAcceptance.MissionEvidenceTest do
       p = producer({:ok, []})
       assert p.producer() == "mission:release-notes"
       assert p.evidence_controls() == ["CC8.1", "CC7.1"]
-      assert p.scope?("mission:release-notes@production", [])
+      assert p.scope?("mission:release-notes@operated", [])
       refute p.scope?("mission:release-notes@", [])
-      refute p.scope?("mission:other@production", [])
+      refute p.scope?("mission:other@operated", [])
     end
 
     test "a met run with attested checks passes; a not_met one fails; one scope per environment" do
@@ -189,20 +229,25 @@ defmodule AshAcceptance.MissionEvidenceTest do
           {:ok,
            [
              entry("r1", "met", [attested()]),
-             entry("r2", "not_met", [attested(%{"exit" => 1, "ci_result" => "fail"})], at: later),
+             entry(
+               "r2",
+               "not_met",
+               [attested(%{"exit" => 1, "ci" => ci(%{"conclusion" => "failure"})})],
+               at: later
+             ),
              entry("r3", "met", [attested(%{"environment" => "staging"})])
            ]}
         )
 
-      assert {:ok, [production, staging]} = p.collect(org: "o")
+      assert {:ok, [operated, staging]} = p.collect(org: "o")
       assert_received {:asked, "release-notes", [org: "o"]}
 
-      assert production.scope == "mission:release-notes@production"
-      assert production.collected_at == later
-      assert [%{id: "r1", status: :pass}, %{id: "r2", status: :fail}] = production.checks
-      assert hd(production.checks).criteria == ["CC8.1", "CC7.1"]
-      assert hd(production.checks).resource == "commit:" <> @commit
-      assert production.source["commits"] == [@commit]
+      assert operated.scope == "mission:release-notes@operated"
+      assert operated.collected_at == later
+      assert [%{id: "r1", status: :pass}, %{id: "r2", status: :fail}] = operated.checks
+      assert hd(operated.checks).criteria == ["CC8.1", "CC7.1"]
+      assert hd(operated.checks).resource == "tree:" <> @tree_id
+      assert operated.source["trees"] == [@tree_id]
 
       assert staging.scope == "mission:release-notes@staging"
       assert [%{id: "r3", status: :pass}] = staging.checks

@@ -42,8 +42,8 @@ defmodule AshAcceptance.MissionEvidence do
 
   A run counts only when its evidence is attested to a release
   (`AshAcceptance.AgentRun.Attestation`): it has at least one code check, every
-  one of them is attested, and they agree on one commit and one environment. A
-  run whose checks the host ran on its own, with no CI run behind them, is
+  one of them is attested, and they agree on one source tree and one environment. A
+  run whose checks the host ran on its own, with no CI job behind them, is
   evidence that its code held where it ran, not that a release holds, so it is
   left out: it neither passes nor fails a control.
 
@@ -52,9 +52,12 @@ defmodule AshAcceptance.MissionEvidence do
   (`insufficient`, `review`: a person has not decided) is left out. Unknown never
   passes, and a run nobody decided is not a failure of the release.
 
-  Each environment is one scope, `"mission:<mission>@<environment>"`, so a
-  production scope is declared to the runner by its environment
-  (`production_scopes: ["mission:release-notes@production"]`). `scope?/2` owns
+  Each environment class (`test`, `staging`, `operated`, as
+  `AshJourneys.Manifest.environments/0` names them) is one scope,
+  `"mission:<mission>@<environment>"`. Which of them is production is the host's
+  to declare to the runner, as journey evidence leaves it to the host: an
+  audited deployment declares its operated scope
+  (`production_scopes: ["mission:release-notes@operated"]`). `scope?/2` owns
   every scope of this mission. A declared production scope with no counted run
   is one the runner treats as missing, which is a finding, never evidence.
 
@@ -194,7 +197,7 @@ defmodule AshAcceptance.MissionEvidence do
 
   defp entry?(_other), do: false
 
-  # A counted run, or nil: decided, and attested to one commit and one environment.
+  # A counted run, or nil: decided, and attested to one tree and one environment.
   defp count(options, %{run: run, verdict: verdict, decided_at: at}) do
     status =
       cond do
@@ -206,17 +209,17 @@ defmodule AshAcceptance.MissionEvidence do
     with status when status != nil <- status,
          {:ok, attestations} <- attestations(run),
          [env] <- attestations |> Enum.map(& &1["environment"]) |> Enum.uniq(),
-         [sha] <- attestations |> Enum.map(& &1["commit_sha"]) |> Enum.uniq() do
+         [tree] <- attestations |> Enum.map(& &1["tree"]) |> Enum.uniq() do
       %{
         environment: env,
         decided_at: at,
-        commit: sha,
+        tree: tree,
         check: %{
           id: run.id,
           status: status,
           criteria: options.controls,
           title: "mission #{options.mission} run #{run.id}: #{verdict}",
-          resource: "commit:" <> sha,
+          resource: "tree:" <> tree,
           detail: detail(attestations)
         }
       }
@@ -242,7 +245,8 @@ defmodule AshAcceptance.MissionEvidence do
 
   defp detail(attestations) do
     Enum.map_join(attestations, "; ", fn a ->
-      "#{a["check"]}: CI run #{a["ci_run_id"]} #{a["ci_result"]}"
+      job = a["ci"]
+      "#{a["check"]}: CI job #{inspect(job["job"])} of CI run #{job["run_id"]} #{job["conclusion"]}"
     end)
   end
 
@@ -255,7 +259,7 @@ defmodule AshAcceptance.MissionEvidence do
         "mission" => options.mission,
         "environment" => env,
         "runs" => length(runs),
-        "commits" => runs |> Enum.map(& &1.commit) |> Enum.uniq() |> Enum.sort()
+        "trees" => runs |> Enum.map(& &1.tree) |> Enum.uniq() |> Enum.sort()
       }
     }
   end

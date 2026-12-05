@@ -1,29 +1,33 @@
 defmodule AshAcceptance.AgentRun.Attestation do
   @moduledoc """
-  Whether a code check of an agent run is attested to a release: whether it says
-  which commit it ran on, which CI run ran it and with what result, and in which
-  environment.
+  Whether a code check of an agent run is attested to a release: whether the CI
+  job that ran it is recorded, tested the run's source tree, and concluded as the
+  check did, and in which class of environment it ran.
 
   A check a host ran locally (in a worktree, during the run) is evidence that the
   code held there, and the done-condition reads it as such. It is not evidence
-  that a release holds: that takes the CI run that built the release. A check
-  carries its attestation in four fields (`AshAcceptance.AgentRun`):
+  that a release holds: that takes the CI job that built the release. A check
+  carries its attestation in two fields (`AshAcceptance.AgentRun`):
 
   | Field | What |
   |---|---|
-  | `commit_sha` | the full SHA of the commit the check ran on |
-  | `ci_run_id` | the CI run that ran it |
-  | `ci_result` | that CI run's result: `pass` or `fail` |
-  | `environment` | the environment class it ran in (`production`, `staging`, `eval`, ...) |
+  | `ci` | the CI job that ran it, as `AshJourneys.CiJob` records one: `run_id`, `job`, `job_id`, `conclusion`, `attempt`, `tree` |
+  | `environment` | the class of environment it ran in: `test`, `staging` or `operated` (`AshJourneys.Manifest.environments/0`) |
 
-  A check is attested when all four are present and they agree with the run and
-  with the check itself:
+  The CI job is the one journey runs are approved from, with the same rules
+  (`AshJourneys.CiJob`):
 
-    * `commit_sha` is a full SHA and, when the run recorded its tree, the run's
-      commit: a check of another commit says nothing about this run's code;
-    * for a `compile` or `test` check, `ci_result` agrees with its exit status
-      (`pass` with exit 0, `fail` with any other);
-    * `ci_run_id` and `environment` are not blank.
+    * it concluded on its first attempt: a job that was run again is not
+      attested, even when it passed, because its earlier attempt was a retry;
+    * a passing check's job concluded `success` (`AshJourneys.CiJob.problems/2`);
+      a failing `compile` or `test` check's job concluded `failure`, which
+      attests the failure. A job whose conclusion disagrees with the check's exit
+      status attests neither;
+    * its `tree` is the run's source tree (`AshAcceptance.AgentRun`'s
+      `tree["id"]`). Trees, not commits: a squash merge rewrites the commit and
+      keeps the tree, so a check is matched to the code it tested by tree. A run
+      that recorded no tree has nothing to match, so none of its checks is
+      attested.
 
   A check that is not attested is still recorded, and still read by the
   observations that do not ask for attestation. An observation with
@@ -32,61 +36,64 @@ defmodule AshAcceptance.AgentRun.Attestation do
   one.
 
   The release itself (its digest, its deploy record) is attested where it is
-  built and deployed; a check names the commit and the CI run, which are what tie
-  it to that release.
+  built and deployed; a check names the CI job and the tree, which are what tie
+  it to that release. Whether a job really concluded as recorded is the host's to
+  establish when it records it (`AshJourneys.CiJob.fetch/4` reads it from CI):
+  this module checks what is recorded, and calls nothing.
   """
 
   alias AshAcceptance.AgentRun
+  alias AshJourneys.CiJob
 
-  @fields ~w(commit_sha ci_run_id ci_result environment)
-  @results ~w(pass fail)
+  @fields ~w(ci environment)
+  @ci_fields ~w(run_id job job_id conclusion attempt tree)
+  @environments Enum.map(AshJourneys.Manifest.environments(), &Atom.to_string/1)
 
   @typedoc "An attested check's attestation."
-  @type t :: %{String.t() => String.t()}
+  @type t :: %{String.t() => term()}
 
   @doc "The attestation fields of a check."
   @spec fields() :: [String.t()]
   def fields, do: @fields
 
-  @doc "The CI results a check may carry."
-  @spec results() :: [String.t()]
-  def results, do: @results
+  @doc "The environment classes a check may carry (`AshJourneys.Manifest.environments/0`)."
+  @spec environments() :: [String.t()]
+  def environments, do: @environments
 
   @doc """
   The attestation of `check` (a check of `run`), or why it has none.
 
-      {:attested, %{"commit_sha" => ..., "ci_run_id" => ..., "ci_result" => "pass", "environment" => "production"}}
-      {:unattested, ["no CI run is recorded"]}
+      {:attested, %{"ci" => %{"run_id" => 9001, ...}, "tree" => ..., "environment" => "test"}}
+      {:unattested, ["no CI job is recorded"]}
   """
   @spec of(AgentRun.t(), map()) :: {:attested, t()} | {:unattested, [String.t()]}
   def of(%AgentRun{} = run, %{} = check) do
     c = AgentRun.stringify(check)
-    sha = c["commit_sha"]
-    ci_run = text(c["ci_run_id"])
-    result = c["ci_result"]
-    env = text(c["environment"])
+    env = c["environment"]
+    tree = run_tree(run)
+
+    {job, ci_reasons} = job(c["ci"])
 
     reasons =
-      [
-        is_nil(sha) && "no commit is recorded",
-        (sha != nil and not full_sha?(sha)) && "its commit is not a full SHA",
-        (full_sha?(sha) and run_commit(run) != nil and sha != run_commit(run)) &&
-          "it ran on #{short(sha)}, not the run's commit #{short(run_commit(run))}",
-        is_nil(ci_run) && "no CI run is recorded",
-        is_nil(result) && "no CI result is recorded",
-        (result != nil and result not in @results) && "its CI result is not pass or fail",
-        disagrees?(c, result) && "its CI result (#{result}) disagrees with its exit #{c["exit"]}",
-        is_nil(env) && "no environment is recorded"
-      ]
-      |> Enum.filter(&is_binary/1)
+      Enum.filter(
+        ci_reasons ++
+          [
+            job && is_nil(tree) && "the run recorded no source tree to match its CI job against",
+            job && tree && job.tree != tree &&
+              "its CI job tested tree #{short(job.tree)}, not the run's tree #{short(tree)}",
+            is_nil(env) && "no environment is recorded",
+            env != nil and env not in @environments &&
+              "its environment is not one of #{Enum.join(@environments, ", ")}"
+          ] ++ conclusion(job, c),
+        &is_binary/1
+      )
 
     case reasons do
       [] ->
         {:attested,
          %{
-           "commit_sha" => sha,
-           "ci_run_id" => ci_run,
-           "ci_result" => result,
+           "ci" => CiJob.to_json(job),
+           "tree" => job.tree,
            "environment" => env
          }}
 
@@ -101,21 +108,23 @@ defmodule AshAcceptance.AgentRun.Attestation do
 
   @doc """
   What is wrong with the attestation fields `check` carries, as messages: their
-  shapes only, not whether they are complete (`of/2`). `[]` when nothing.
+  shapes only, not whether they are complete or agree with the run (`of/2`). `[]`
+  when nothing.
   """
   @spec problems(map()) :: [String.t()]
   def problems(%{} = c) do
-    [
-      (c["commit_sha"] != nil and not full_sha?(c["commit_sha"])) &&
-        "a check's commit_sha must be a full SHA",
-      (c["ci_run_id"] != nil and is_nil(text(c["ci_run_id"]))) &&
-        "a check's ci_run_id must be text or an integer",
-      (c["ci_result"] != nil and c["ci_result"] not in @results) &&
-        "a check's ci_result must be pass or fail",
-      (c["environment"] != nil and is_nil(text(c["environment"]))) &&
-        "a check's environment must be text"
-    ]
-    |> Enum.filter(&is_binary/1)
+    ci =
+      case c["ci"] do
+        nil -> []
+        ci -> ci |> job() |> elem(1) |> Enum.map(&("a check's ci: " <> &1))
+      end
+
+    env =
+      if c["environment"] != nil and c["environment"] not in @environments,
+        do: ["a check's environment must be one of #{Enum.join(@environments, ", ")}"],
+        else: []
+
+    ci ++ env
   end
 
   @doc "A line saying how `check` of `run` is attested, for its atom's text."
@@ -123,34 +132,74 @@ defmodule AshAcceptance.AgentRun.Attestation do
   def describe(run, check) do
     case of(run, check) do
       {:attested, a} ->
-        "attested: commit #{short(a["commit_sha"])}, CI run #{a["ci_run_id"]} #{a["ci_result"]}, " <>
-          "environment #{a["environment"]}"
+        job = a["ci"]
+
+        "attested: CI job #{inspect(job["job"])} (job #{job["job_id"]} of CI run #{job["run_id"]}) " <>
+          "#{job["conclusion"]} on tree #{short(a["tree"])}, environment #{a["environment"]}"
 
       {:unattested, reasons} ->
         "not attested: " <> Enum.join(reasons, "; ")
     end
   end
 
-  defp disagrees?(%{"kind" => kind, "exit" => exit}, result)
-       when kind in ~w(compile test) and is_integer(exit) do
-    (result == "pass" and exit != 0) or (result == "fail" and exit == 0)
+  # The recorded CI job as an `AshJourneys.CiJob`, or why it is not one.
+  defp job(nil), do: {nil, ["no CI job is recorded"]}
+
+  defp job(%{} = ci) do
+    ci = AgentRun.stringify(ci)
+
+    reasons =
+      Enum.filter(
+        [
+          not pos_int?(ci["run_id"]) && "run_id must be a positive integer",
+          not text?(ci["job"]) && "job must be a name",
+          not pos_int?(ci["job_id"]) && "job_id must be a positive integer",
+          not text?(ci["conclusion"]) && "conclusion must be text",
+          not pos_int?(ci["attempt"]) && "attempt must be a positive integer",
+          not AshJourneys.Manifest.full_sha?(ci["tree"]) && "tree must be a full git tree SHA"
+        ],
+        &is_binary/1
+      )
+
+    case reasons do
+      [] ->
+        {struct!(CiJob, for(k <- @ci_fields, do: {String.to_existing_atom(k), ci[k]})), []}
+
+      reasons ->
+        {nil, Enum.map(reasons, &"its CI job's #{&1}")}
+    end
   end
 
-  defp disagrees?(_check, _result), do: false
+  defp job(_other), do: {nil, ["its CI job is not a map of #{Enum.join(@ci_fields, ", ")}"]}
 
-  defp run_commit(%AgentRun{tree: %{"commit" => commit}}), do: commit
-  defp run_commit(_run), do: nil
+  # A passing check needs a job that passed on its first attempt (CiJob's rule); a
+  # failing compile or test check, one that failed on its first attempt.
+  defp conclusion(nil, _c), do: []
 
-  defp full_sha?(sha) when is_binary(sha), do: AshJourneys.Manifest.full_sha?(sha)
-  defp full_sha?(_sha), do: false
+  defp conclusion(%CiJob{} = job, c) do
+    run = "ci-#{job.run_id}"
 
-  defp text(value) when is_integer(value), do: Integer.to_string(value)
-
-  defp text(value) when is_binary(value) do
-    if String.trim(value) == "", do: nil, else: value
+    if failed?(c) do
+      [
+        job.conclusion != "failure" &&
+          "the check failed (exit #{c["exit"]}) but its CI job concluded #{job.conclusion}"
+        | CiJob.problems(%{job | conclusion: "success"}, run)
+      ]
+    else
+      CiJob.problems(job, run)
+    end
   end
 
-  defp text(_value), do: nil
+  defp failed?(%{"kind" => kind, "exit" => exit}) when kind in ~w(compile test) and is_integer(exit),
+    do: exit != 0
+
+  defp failed?(_check), do: false
+
+  defp run_tree(%AgentRun{tree: %{"id" => id}}) when is_binary(id), do: id
+  defp run_tree(_run), do: nil
+
+  defp pos_int?(value), do: is_integer(value) and value > 0
+  defp text?(value), do: is_binary(value) and String.trim(value) != ""
 
   defp short(sha) when is_binary(sha), do: String.slice(sha, 0, 12)
 end

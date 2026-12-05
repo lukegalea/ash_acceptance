@@ -145,7 +145,7 @@ defmodule AshAcceptance.MissionEvidenceTest do
       atom = Atoms.of(run([attested()]))["check.suite"]
 
       assert atom.text =~
-               ~s(attested: CI job "test" (job 77 of CI run 9001) success on tree bbbbbbbbbbbb, environment operated)
+               ~s|attested: CI job "test" (job 77 of CI run 9001) success on tree bbbbbbbbbbbb, environment operated|
 
       bare = Atoms.of(run([%{"id" => "suite", "kind" => "test", "exit" => 0}]))["check.suite"]
       assert bare.text =~ "not attested: no CI job is recorded"

@@ -163,7 +163,16 @@ defmodule AshAcceptance.AgentRun.Attestation do
 
     case reasons do
       [] ->
-        {struct!(CiJob, for(k <- @ci_fields, do: {String.to_existing_atom(k), ci[k]})), []}
+        job = %CiJob{
+          run_id: ci["run_id"],
+          job: ci["job"],
+          job_id: ci["job_id"],
+          conclusion: ci["conclusion"],
+          attempt: ci["attempt"],
+          tree: ci["tree"]
+        }
+
+        {job, []}
 
       reasons ->
         {nil, Enum.map(reasons, &"its CI job's #{&1}")}

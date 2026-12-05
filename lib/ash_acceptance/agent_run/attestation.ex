@@ -82,7 +82,7 @@ defmodule AshAcceptance.AgentRun.Attestation do
             job && tree && job.tree != tree &&
               "its CI job tested tree #{short(job.tree)}, not the run's tree #{short(tree)}",
             is_nil(env) && "no environment is recorded",
-            env != nil and env not in @environments &&
+            (env != nil and env not in @environments) &&
               "its environment is not one of #{Enum.join(@environments, ", ")}"
           ] ++ conclusion(job, c),
         &is_binary/1
@@ -199,8 +199,9 @@ defmodule AshAcceptance.AgentRun.Attestation do
     end
   end
 
-  defp failed?(%{"kind" => kind, "exit" => exit}) when kind in ~w(compile test) and is_integer(exit),
-    do: exit != 0
+  defp failed?(%{"kind" => kind, "exit" => exit})
+       when kind in ~w(compile test) and is_integer(exit),
+       do: exit != 0
 
   defp failed?(_check), do: false
 

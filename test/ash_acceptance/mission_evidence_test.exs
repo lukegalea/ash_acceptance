@@ -117,9 +117,14 @@ defmodule AshAcceptance.MissionEvidenceTest do
 
     test "the environment is a class from the journeys vocabulary, not free text" do
       assert Attestation.environments() == ["test", "staging", "operated"]
-      r = run([attested(%{"environment" => "eval"})])
-      assert {:unattested, [reason]} = Attestation.of(r, hd(r.checks))
-      assert reason =~ "environment is not one of test, staging, operated"
+
+      assert {:error, ["a check's environment must be one of test, staging, operated"]} =
+               AgentRun.new(%{
+                 "id" => "r",
+                 "agent" => "a",
+                 "status" => "completed",
+                 "checks" => [attested(%{"environment" => "eval"})]
+               })
     end
 
     test "a malformed attestation field is a problem of the record" do

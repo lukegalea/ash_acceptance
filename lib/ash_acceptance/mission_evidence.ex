@@ -246,6 +246,7 @@ defmodule AshAcceptance.MissionEvidence do
   defp detail(attestations) do
     Enum.map_join(attestations, "; ", fn a ->
       job = a["ci"]
+
       "#{a["check"]}: CI job #{inspect(job["job"])} of CI run #{job["run_id"]} #{job["conclusion"]}"
     end)
   end

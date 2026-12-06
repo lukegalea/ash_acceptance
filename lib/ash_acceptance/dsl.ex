@@ -139,6 +139,65 @@ defmodule AshAcceptance.Dsl do
             attributes: [type: :keyword_list, default: [], doc: "Attribute to value."]
           )
 
+  @request_shape {:tuple, [{:in, [:graphql, :http]}, :any, :any]}
+  @request_doc """
+  `{:graphql, operation, :query | :mutation | :subscription}`, or `{:http, method,
+  "/route/:id"}`, as a journey's `expect request:` names it.
+  """
+
+  @request observation(
+             :request,
+             :request,
+             """
+             The step sent this request to an app's API and it was answered: a claim
+             about the client. The browser's capture of the request decides it: a
+             matching request answered below 400 (or with `status`) is `in`, one
+             answered otherwise `out`; none captured, or none answered, is `unknown`
+             (a capture that missed a request is not proof it was not sent).
+             """,
+             ~S|request {:graphql, "UpdateItem", :mutation}|,
+             [:request],
+             request: [type: @request_shape, required: true, doc: @request_doc],
+             status: [type: :pos_integer, doc: "The status it must be answered with."],
+             app: [type: :atom, doc: "The app whose API it is; by default the step's app."]
+           )
+
+  @served observation(
+            :served,
+            :served,
+            """
+            The app's backend handled the request: a claim about the server. The
+            browser saw a request and a status, which never decides it alone: it is
+            `in` only when the run recorded the span the backend wrote for that
+            request, in the request's own trace. A span of another trace does not
+            count. A request answered with 400 or more is `out`. Prove what the
+            server stored with `record`.
+            """,
+            ~S|served {:graphql, "UpdateItem", :mutation}|,
+            [:request],
+            request: [type: @request_shape, required: true, doc: @request_doc],
+            app: [type: :atom, doc: "The app whose backend it is; by default the step's app."]
+          )
+
+  @visible observation(
+             :visible,
+             :visible,
+             """
+             The record bound to a fixture became visible to the app the step walks,
+             as the step's `await visible:` measured it, within `within` milliseconds
+             (the await's own bound when omitted). An await that timed out or failed,
+             or none recorded, is `unknown`, never `in`; one that took longer is `out`.
+             """,
+             ~S|visible {:item, "lamp"}, within: 5_000|,
+             [:visible],
+             visible: [
+               type: {:tuple, [:atom, @fixture_name]},
+               required: true,
+               doc: "`{kind, fixture}`: the probe's kind and the fixture whose record it is."
+             ],
+             within: [type: :pos_integer, doc: "At most this many milliseconds."]
+           )
+
   @judged observation(
             :judged,
             :judged,
@@ -186,19 +245,34 @@ defmodule AshAcceptance.Dsl do
     args: [{:optional, :scope}],
     transform: {Dsl.Observe, :transform, []},
     imports: [AshAcceptance.Helpers],
-    entities: [observations: [@rows, @cell, @text, @untranslated, @lands_on, @record, @judged]],
+    entities: [
+      observations: [
+        @rows,
+        @cell,
+        @text,
+        @untranslated,
+        @lands_on,
+        @record,
+        @request,
+        @served,
+        @visible,
+        @judged
+      ]
+    ],
     schema: [
       scope: [
         type:
           {:keyword_list,
            [
              after: [type: :keyword_list, doc: "Interactions, in order, before observing."],
-             fixture: [type: @fixture, doc: "A fixture this block needs."]
+             fixture: [type: @fixture, doc: "A fixture this block needs."],
+             app: [type: :atom, doc: "The app it observes in; by default the criterion's."]
            ]},
-        doc: "`after:` and `fixture:`."
+        doc: "`after:`, `fixture:` and `app:`."
       ],
       after: [type: :keyword_list, default: [], doc: "Interactions, in order, before observing."],
-      fixture: [type: @fixture, doc: "A fixture this block needs."]
+      fixture: [type: @fixture, doc: "A fixture this block needs."],
+      app: [type: :atom, doc: "The app it observes in; by default the criterion's."]
     ]
   }
 
@@ -256,6 +330,11 @@ defmodule AshAcceptance.Dsl do
         doc: "`given:`, `when:` and `then:` prose. Part of its hash."
       ],
       as: [type: :atom, doc: "The persona role it is taken as (`AshJourneys.Persona.roles/0`)."],
+      app: [
+        type: :atom,
+        doc:
+          "The app its `act` is in, in a spec about more than one (`apps:`); by default its `default_app`."
+      ],
       given: [
         type:
           {:keyword_list,

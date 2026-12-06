@@ -88,10 +88,69 @@ end
 Observations: `rows` (a table's rows, of a fixture, how many), `cell` (a fixture's
 cell `equals`, `includes` or `matches`), `text` (a row's or the screen's text
 `includes`, `includes_all`, `excludes`), `untranslated :none`, `lands_on`,
-`record` (a fixture's attributes), all deterministic; and `judged`, a `question`
-answered over recorded evidence with a written reason, never a deterministic fact.
+`record` (a fixture's attributes), `request` (the step sent a request and it was
+answered), `served` (the app's backend handled it) and `visible` (a bound record
+became visible to the step's app within a bound), all deterministic; and
+`judged`, a `question` answered over recorded evidence with a written reason,
+never a deterministic fact.
 Inside `observe`, `t(msgid)` names a gettext msgid and `fixture(key, attribute)`
 an attribute of a named fixture.
+
+## More than one app
+
+A journey can walk more than one app (`use AshJourneys.Journeys, apps: [...]`),
+and so can a criterion. The spec names the same apps and default:
+
+```elixir
+use AshAcceptance.Spec,
+  apps: [main: [surfaces: MyApp.Journeys.Surfaces],
+         other: [surfaces: MyApp.Journeys.OtherSurfaces]],
+  default_app: :main,
+  personas: MyApp.Journeys.Personas,
+  world: MyApp.Journeys.World
+
+criterion :an_edit_there_is_seen_here do
+  id "SYNC-1/AC-1"
+  risk :high
+  deterministic true
+  wording given: "an item", when: "an admin renames it in the other app",
+          then: "the other app's server stores it and the main app sees it"
+  as :tenant_admin
+  app :other                                   # the act is in the other app
+  given fixtures: [{:item, "lamp"}]
+  act click: {:item, "item.save"}
+
+  observe do
+    request {:graphql, "UpdateItem", :mutation}  # the browser sent it, answered
+    served {:graphql, "UpdateItem", :mutation}   # the other app's backend handled it
+  end
+
+  observe app: :main, after: [open: :items] do
+    visible {:item, "lamp"}, within: 5_000      # as the journey's await measured it
+  end
+end
+```
+
+The plan matches a criterion only to steps walking its app, and a block's `after`
+interactions only in the block's app. Evidence is keyed by app: the atoms of a
+step in another app carry its `app`, and every fact names the app of the step
+it read.
+
+**What a browser saw is not what a server did.** `request` is a claim about the
+client, and the browser's capture of the request decides it. `served` is a claim
+about the server, and the capture never decides it alone: it is `in` only when
+the run recorded the span the app's backend wrote for that request, in the
+request's own trace (`AshJourneys.Manifest.Step`'s `trace_id` and `server`). A
+span of another trace, a request with no trace id, or no span at all leaves it
+`unknown`, so the criterion is `insufficient`, never `met`. Prove what the server
+stored with `record`.
+
+**A wait that did not finish is not a pass.** `visible` reads the step's `await`
+as the run measured it. A timed-out, failed or unrecorded await is `unknown`; a
+slower one than the criterion allows is `out`. A run whose evidence step recorded
+an await that did not see its record within its bound is not evidence at all
+(`await_not_visible`): the runner errors such a step, so a manifest saying
+otherwise contradicts itself.
 
 ## Checked when it compiles
 

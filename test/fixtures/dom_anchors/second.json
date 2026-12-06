@@ -1,0 +1,23 @@
+{
+  "format": 1,
+  "source": {"generator": "hand-written", "app": "a second app"},
+  "anchors": [
+    {"id": "nav.items", "role": "link", "name_key": "NAV.ITEMS", "names": {"en": "Items", "fr": "Éléments"}, "steps": ["click"]}
+  ],
+  "surfaces": {
+    "item": {
+      "anchors": [
+        {"id": "item.title", "testid": "item-title", "steps": ["fill", "text"]},
+        {"id": "item.status", "testid": "item-status", "steps": ["select", "text"]},
+        {"id": "item.save", "role": "button", "name_key": "COMMON.SAVE", "names": {"en": "Save", "fr": "Enregistrer"}, "steps": ["click"]},
+        {"id": "item.heading", "role": "heading", "names": {"en": "Item"}, "steps": ["text"]}
+      ]
+    },
+    "items": {
+      "anchors": [
+        {"id": "items.row", "testid": "item-row", "steps": ["row"], "key_attribute": "data-key"},
+        {"id": "items.list", "testid": "item-list", "steps": ["row"]}
+      ]
+    }
+  }
+}

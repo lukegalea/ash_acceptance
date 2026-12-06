@@ -17,8 +17,8 @@ defmodule AshAcceptance.Vocabulary do
 
   alias AshJourneys.SurfaceLookup
 
-  # Step body entities that check or capture, rather than act.
-  @not_interactions [:figure, :expect]
+  # Step body entities that check, capture or wait, rather than act.
+  @not_interactions [:figure, :expect, :await]
 
   # How each interaction ash_journeys knows today names its target in the journey
   # IR. A kind that is not here is matched by surface plus any of these fields.
@@ -27,7 +27,7 @@ defmodule AshAcceptance.Vocabulary do
   @target_field %{
     open: nil,
     row_action: "id",
-    fill: "form",
+    fill: ["form", "anchor"],
     next_step: "form",
     back: ["form", "anchor"],
     submit: "form",
@@ -38,8 +38,15 @@ defmodule AshAcceptance.Vocabulary do
     select_card: "anchor",
     tab: "anchor",
     sort: "anchor",
-    page: "anchor"
+    page: "anchor",
+    click: "anchor",
+    select: "anchor"
   }
+
+  # Interactions that act through a DOM anchor: the journeys' anchor provider
+  # checks the anchor; here the surface must exist. `fill` names a form on a
+  # surface drawn with A2UI, and an anchor on one that is not.
+  @dom_kinds [:click, :select]
 
   @doc "The interaction kinds a journey step can perform."
   @spec interaction_kinds() :: [atom()]
@@ -183,6 +190,8 @@ defmodule AshAcceptance.Vocabulary do
   def target(registry, kind, {surface, id}) when is_atom(surface) and is_binary(id) do
     with {:ok, surface} <- surface(registry, surface) do
       case target_field(kind) do
+        _field when kind in @dom_kinds -> {:ok, surface}
+        _field when kind == :fill -> fill_target(registry, surface, id)
         "id" -> on_manifest(registry, surface, &SurfaceLookup.row_action(&1, id, surface))
         "form" -> on_manifest(registry, surface, &SurfaceLookup.form(&1, id, surface))
         "table" -> on_manifest(registry, surface, &SurfaceLookup.table(&1, id, surface))
@@ -238,6 +247,15 @@ defmodule AshAcceptance.Vocabulary do
       Map.fetch!(AshJourneys.Dsl.anchored_kinds(), kind),
       surface
     )
+  end
+
+  # A surface with no A2UI document is addressed by DOM anchors, which the
+  # journeys' anchor provider checks.
+  defp fill_target(registry, surface, id) do
+    case registry.surface(surface) do
+      %{ui: nil} -> {:ok, surface}
+      _drawn -> on_manifest(registry, surface, &SurfaceLookup.form(&1, id, surface))
+    end
   end
 
   defp form_or_history(manifest, id, surface) do

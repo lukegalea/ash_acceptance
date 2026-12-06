@@ -33,7 +33,7 @@ defmodule AshAcceptance.MixProject do
       # Pinned: a git dependency with no ref resolves to whatever its head is when a host
       # fetches it, not what this package was tested against.
       {:ash_journeys,
-       github: "lukegalea/ash_journeys", ref: "2355fde3293a3166e0458e66ae5e2e68fde47bc4"},
+       github: "lukegalea/ash_journeys", ref: "1554c7e9df32fef5c69bc28b09669fdc03d26286"},
       {:spark, "~> 2.7"},
       # Optional. The evidence compiler's deterministic facts are ash_rules facts
       # (in, out or unknown); with ash_rules present, `AshAcceptance.Rules`

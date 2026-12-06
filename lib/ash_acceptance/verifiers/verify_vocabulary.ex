@@ -19,7 +19,10 @@ defmodule AshAcceptance.Verifiers.VerifyVocabulary do
       leave the persona), and each `cell` column is one of the table's columns;
     * each `lands_on` surface exists;
     * each `t(msgid)` is in the gettext backend's catalogs (in its `domain:` when
-      given).
+      given);
+    * in a spec about more than one app (`apps:`), each criterion's and observe
+      block's `app` is one it declares, and each target, table and surface is
+      checked in that app's registry; a spec about one app names no app.
 
   It runs after the module compiles, so reading the registry and building
   manifests adds no compile-time dependency.
@@ -43,9 +46,10 @@ defmodule AshAcceptance.Verifiers.VerifyVocabulary do
 
     host =
       Map.new(
-        [:surfaces, :personas, :world, :gettext],
+        [:surfaces, :personas, :world, :gettext, :apps, :default_app],
         &{&1, Spark.Dsl.Verifier.get_persisted(dsl_state, &1)}
       )
+      |> Map.update!(:apps, &(&1 || %{}))
 
     case hosts(host) do
       [] ->
@@ -77,7 +81,7 @@ defmodule AshAcceptance.Verifiers.VerifyVocabulary do
   defp hosts(host) do
     implemented =
       for {option, behaviour} <- @hosts,
-          module = host[option],
+          module <- modules(host, option),
           not (Code.ensure_loaded?(module) and Spark.implements_behaviour?(module, behaviour)) do
         "#{option}: #{inspect(module)} must be a module implementing #{inspect(behaviour)}"
       end
@@ -96,6 +100,13 @@ defmodule AshAcceptance.Verifiers.VerifyVocabulary do
     implemented ++ gettext
   end
 
+  # Every app's registry is a surfaces module.
+  defp modules(host, :surfaces),
+    do:
+      Enum.uniq(List.wrap(host.surfaces) ++ (host.apps |> Enum.sort() |> Enum.map(&elem(&1, 1))))
+
+  defp modules(host, option), do: List.wrap(host[option])
+
   # Read once per spec, and only when a criterion names a msgid.
   defp msgids(nil, _criteria), do: nil
 
@@ -108,13 +119,39 @@ defmodule AshAcceptance.Verifiers.VerifyVocabulary do
       {entity, [:criteria, c.name], "criterion #{inspect(c.name)} (#{c.id}): " <> message}
     end
 
-    act_surface = act_surface(c, host.surfaces)
+    case registry(host, c.app) do
+      {:ok, registry} ->
+        act_surface = act_surface(c, registry)
 
-    role(c, host.personas, at) ++
-      fixtures(c, host.world, at) ++
-      act(c, act_surface, at) ++
-      Enum.flat_map(c.observe, &observe(c, &1, act_surface, host, at)) ++
-      msgid_errors(c, host, at)
+        role(c, host.personas, at) ++
+          fixtures(c, host.world, at) ++
+          act(c, act_surface, at) ++
+          Enum.flat_map(c.observe, &observe(c, &1, act_surface, host, at)) ++
+          msgid_errors(c, host, at)
+
+      {:error, reason} ->
+        [at.(c, reason)]
+    end
+  end
+
+  # The registry an app's targets are checked in: `nil` is the default app (or
+  # the one app of a spec that declares none).
+  defp registry(host, nil), do: {:ok, host.surfaces}
+
+  defp registry(%{apps: apps}, app) when map_size(apps) == 0,
+    do:
+      {:error,
+       "names app #{inspect(app)}, but the spec is about one app (give `apps:` to name more)"}
+
+  defp registry(%{apps: apps}, app) do
+    case Map.fetch(apps, app) do
+      {:ok, registry} ->
+        {:ok, registry}
+
+      :error ->
+        {:error,
+         "app #{inspect(app)} is not one the spec declares (it declares #{inspect(apps |> Map.keys() |> Enum.sort())})"}
+    end
   end
 
   defp role(%Criterion{as: nil}, _personas, _at), do: []
@@ -181,10 +218,29 @@ defmodule AshAcceptance.Verifiers.VerifyVocabulary do
 
   defp act(_criterion, _surface, _at), do: []
 
-  defp observe(%Criterion{}, %Observe{} = block, act_surface, host, at) do
+  defp observe(%Criterion{} = c, %Observe{app: nil} = block, act_surface, host, at),
+    do: observe_in(block, act_surface, elem(registry(host, c.app), 1), at)
+
+  defp observe(%Criterion{}, %Observe{app: app, after: []} = block, _act_surface, _host, at),
+    do: [
+      at.(
+        block,
+        "observe app: #{inspect(app)} names no `after:` interactions in that app, so the screen it observes is the act's, in another app"
+      )
+    ]
+
+  defp observe(%Criterion{}, %Observe{app: app} = block, _act_surface, host, at) do
+    case registry(host, app) do
+      # Another app: the act's surface is not where its observations are made.
+      {:ok, registry} -> observe_in(block, {:error, nil}, registry, at)
+      {:error, reason} -> [at.(block, "observe: " <> reason)]
+    end
+  end
+
+  defp observe_in(%Observe{} = block, act_surface, registry, at) do
     {surface, after_errors} =
       Enum.reduce(block.after, {act_surface, []}, fn {kind, target}, {surface, errors} ->
-        case Vocabulary.target(host.surfaces, kind, target) do
+        case Vocabulary.target(registry, kind, target) do
           {:ok, next} ->
             {{:ok, next}, errors}
 
@@ -194,7 +250,7 @@ defmodule AshAcceptance.Verifiers.VerifyVocabulary do
       end)
 
     after_errors ++
-      Enum.flat_map(block.observations, &observation(&1, surface, host.surfaces, at))
+      Enum.flat_map(block.observations, &observation(&1, surface, registry, at))
   end
 
   defp observation(%Observation{kind: :lands_on, surface: surface} = o, _on, registry, at) do

@@ -149,6 +149,9 @@ defmodule AshAcceptance.Compile do
       env = %{
         criterion: entry_of.ir,
         registry: Info.surface_registry(entry_of.module),
+        registries:
+          Map.new(Info.apps(entry_of.module), fn {app, r} -> {Atom.to_string(app), r} end),
+        default_app: entry_of.module |> Info.default_app() |> app_name(),
         catalog: catalogs[Info.gettext(entry_of.module)],
         world: opts[:world]
       }
@@ -185,6 +188,9 @@ defmodule AshAcceptance.Compile do
     end)
   end
 
+  defp app_name(nil), do: nil
+  defp app_name(app), do: Atom.to_string(app)
+
   defp run_key(step), do: {step.manifest.run_id, step.journey, step.locale, step.attempt}
 
   defp criterion_facts(%{"status" => status} = entry, env, by_run, all_steps)
@@ -199,7 +205,8 @@ defmodule AshAcceptance.Compile do
           c <- entry["candidates"],
           c["journey"] == first.journey,
           {block, bi} <- Enum.with_index(ir["observe"]),
-          {:ok, at} <- [Observe.locate(ir, block, first.journey_ir, c["step"])] do
+          {:ok, at} <-
+            [Observe.locate(ir, block, first.journey_ir, c["step"], env.default_app)] do
         reads = run_steps[at.reads] || placeholder(first, at.reads)
         facts = Observe.block(env, bi, block, reads, [at.act | at.after], run_steps)
         {bi, reads, Map.has_key?(run_steps, at.reads), facts}

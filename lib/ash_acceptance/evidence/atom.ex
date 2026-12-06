@@ -16,6 +16,8 @@ defmodule AshAcceptance.Evidence.Atom do
   | `interaction.<node>` | `:interaction` | an interaction the step attempted |
   | `expectation.<node>` | `:expectation` | an expectation the step checked |
   | `audit.<n>` | `:audit` | an audit entry the step proved |
+  | `request.<n>` | `:request` | a request the step sent to an app's API, as the runner captured it |
+  | `await.<n>` | `:await` | an `await` of the step, as the run measured it |
   | `figure.<name>` | `:figure` | a figure, with its accessibility snapshot as its text |
   | `texts.<key>` | `:catalog` | a text the run showed, as resolved in its locale |
 
@@ -25,6 +27,11 @@ defmodule AshAcceptance.Evidence.Atom do
   An evidence record's one atom (`AshAcceptance.EvidenceRecord.atom/1`) has
   `run` the record's id, `journey` `"evidence_record:<source>"`, the key
   `record` and the kind `:evidence_record`.
+
+  A step of a journey walking more than one app is addressed with its `app` too
+  (the journey IR's `"app"`: absent for the default app), so evidence is keyed
+  by the app it was recorded in. The key is written only when present, so the
+  atoms of a run on one app keep their digests.
 
   `id` is derived from the address alone (`"A"` and 12 hex digits of its
   SHA-256), so the same run yields the same ids on every compile, and a citation
@@ -58,6 +65,7 @@ defmodule AshAcceptance.Evidence.Atom do
     :attempt,
     :stack,
     :step,
+    :app,
     :role,
     :surface,
     :key,
@@ -77,6 +85,8 @@ defmodule AshAcceptance.Evidence.Atom do
           | :interaction
           | :expectation
           | :audit
+          | :request
+          | :await
           | :figure
           | :catalog
           | :agent
@@ -96,6 +106,7 @@ defmodule AshAcceptance.Evidence.Atom do
           attempt: pos_integer() | nil,
           stack: String.t() | nil,
           step: String.t() | nil,
+          app: String.t() | nil,
           role: String.t() | nil,
           surface: String.t() | nil,
           key: String.t(),
@@ -122,6 +133,7 @@ defmodule AshAcceptance.Evidence.Atom do
       attempt: address[:attempt],
       stack: address[:stack],
       step: address[:step],
+      app: address[:app],
       role: address[:role],
       surface: address[:surface],
       key: address.key,
@@ -149,10 +161,10 @@ defmodule AshAcceptance.Evidence.Atom do
     "A" <> binary_part(sha256(Jason.encode!(parts)), 0, 12)
   end
 
-  @doc "The atom's address as JSON data."
+  @doc "The atom's address as JSON data (`app` only when the step names one)."
   @spec address(t()) :: map()
   def address(%__MODULE__{} = atom) do
-    %{
+    address = %{
       "run" => atom.run,
       "journey" => atom.journey,
       "locale" => atom.locale,
@@ -160,6 +172,8 @@ defmodule AshAcceptance.Evidence.Atom do
       "step" => atom.step,
       "key" => atom.key
     }
+
+    if atom.app, do: Map.put(address, "app", atom.app), else: address
   end
 
   @doc "The atom as JSON data: its address, kind, text, value and digest."

@@ -11,11 +11,12 @@ defmodule AshAcceptance.Test.SpecSource do
     world = Keyword.get(opts, :world, "AshAcceptance.Test.World")
     gettext = Keyword.get(opts, :gettext, "AshAcceptance.Test.Gettext")
     gettext = if gettext, do: ",\n    gettext: #{gettext}", else: ""
+    surfaces = Keyword.get(opts, :surfaces, "surfaces: AshAcceptance.Test.Surfaces")
 
     """
     defmodule #{inspect(module)} do
       use AshAcceptance.Spec,
-        surfaces: AshAcceptance.Test.Surfaces,
+        #{surfaces},
         personas: #{personas},
         world: #{world}#{gettext}
 

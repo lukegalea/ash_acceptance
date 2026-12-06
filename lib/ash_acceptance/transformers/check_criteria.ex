@@ -17,8 +17,15 @@ defmodule AshAcceptance.Transformers.CheckCriteria do
     * a `deterministic` criterion that does not observe, or that has a `judged`
       observation;
     * a `cell` with other than exactly one of `equals`, `includes`, `matches`; a
-      `text` with none of `includes`, `includes_all`, `excludes`; two `judged`
-      with one name; `across stacks: []`.
+      `text` with none of `includes`, `includes_all`, `excludes`; a `request` or
+      `served` whose request is not a GraphQL operation (a name and `:query`,
+      `:mutation` or `:subscription`) or an HTTP method and a route starting with
+      `/`; two `judged` with one name; `across stacks: []`.
+
+  It also settles each criterion's and block's app: a criterion naming the
+  spec's default app names none, and a block naming its criterion's app names
+  none, so the IR records an app only where it differs and a spec about one app
+  keeps its hashes. Whether the app is one the spec declares is the verifier's.
 
   References to the host (roles, fixtures, surfaces, tables, msgids) are the
   verifier's (`AshAcceptance.Verifiers.VerifyVocabulary`).
@@ -31,6 +38,7 @@ defmodule AshAcceptance.Transformers.CheckCriteria do
   alias AshAcceptance.Vocabulary
   alias Spark.Dsl.Transformer
 
+  @http_methods ~w(GET HEAD POST PUT PATCH DELETE OPTIONS)
   @item_id ~r/\A[A-Za-z][A-Za-z0-9._-]*\z/
 
   @impl true
@@ -47,7 +55,7 @@ defmodule AshAcceptance.Transformers.CheckCriteria do
 
     case errors do
       [] ->
-        {:ok, dsl_state}
+        {:ok, settle_apps(dsl_state, criteria)}
 
       [{entity, path, message} | _] ->
         {:error,
@@ -58,6 +66,25 @@ defmodule AshAcceptance.Transformers.CheckCriteria do
            location: entity && Spark.Dsl.Entity.anno(entity)
          )}
     end
+  end
+
+  defp settle_apps(dsl_state, criteria) do
+    default = Transformer.get_persisted(dsl_state, :default_app)
+
+    Enum.reduce(criteria, dsl_state, fn c, dsl ->
+      app = if c.app == default, do: nil, else: c.app
+      own = app || default
+
+      observe =
+        Enum.map(c.observe, fn block ->
+          if block.app == own, do: %{block | app: nil}, else: block
+        end)
+
+      Transformer.replace_entity(dsl, [:criteria], %{c | app: app, observe: observe}, fn
+        %Criterion{name: name} -> name == c.name
+        _other -> false
+      end)
+    end)
   end
 
   defp items(items) do
@@ -201,6 +228,25 @@ defmodule AshAcceptance.Transformers.CheckCriteria do
       else: []
   end
 
+  defp shape(%Observation{kind: kind, request: request}) when kind in [:request, :served] do
+    case request do
+      {:graphql, operation, type}
+      when is_binary(operation) and operation != "" and
+             type in [:query, :mutation, :subscription] ->
+        []
+
+      {:http, method, "/" <> _} when is_atom(method) or is_binary(method) ->
+        if String.upcase(to_string(method)) in @http_methods,
+          do: [],
+          else: ["#{inspect(method)} is not an HTTP method"]
+
+      other ->
+        [
+          "#{inspect(other)} is not {:graphql, operation, :query | :mutation | :subscription} or {:http, method, \"/route\"}"
+        ]
+    end
+  end
+
   defp shape(_observation), do: []
 
   # Every fixture an observation names: in `of`, `row`, a record, a text row, or a
@@ -212,6 +258,7 @@ defmodule AshAcceptance.Transformers.CheckCriteria do
         :cell -> [o.row]
         :record -> [o.fixture]
         :text -> if o.row, do: [elem(o.row, 1)], else: []
+        :visible -> [elem(o.visible, 1)]
         _other -> []
       end
 

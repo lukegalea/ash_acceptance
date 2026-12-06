@@ -4,7 +4,8 @@ defmodule AshAcceptance.Dsl.Criterion do
   when its wording or what it observes changes (`AshAcceptance.Lock`).
 
   It names who (`as`, a persona role), what world (`given`), what they do (`act`,
-  an interaction journeys can perform), where (`locale`, `across stacks:`), and how
+  an interaction journeys can perform) and in which app (`app`, in a spec about
+  more than one), where (`locale`, `across stacks:`), and how
   it is evidenced: `observe` blocks, or `attested by:` a person. It never names a
   journey: `AshAcceptance.Plan` computes which journey steps can evidence it.
 
@@ -24,6 +25,7 @@ defmodule AshAcceptance.Dsl.Criterion do
     :across,
     :attested,
     :retired,
+    :app,
     :__identifier__,
     version: 1,
     deterministic: false,
@@ -47,7 +49,8 @@ defmodule AshAcceptance.Dsl.Criterion do
           observe: [AshAcceptance.Dsl.Observe.t()],
           deterministic: boolean(),
           attested: keyword() | nil,
-          retired: String.t() | nil
+          retired: String.t() | nil,
+          app: atom() | nil
         }
 
   @doc "The fixtures the criterion's `given` names, each `{kind, key}`."

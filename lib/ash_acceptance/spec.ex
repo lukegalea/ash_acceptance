@@ -42,6 +42,22 @@ defmodule AshAcceptance.Spec do
     * `gettext` is the host's `Gettext.Backend`; every `t(msgid)` must exist in
       its catalogs.
 
+  A spec whose criteria are about more than one app gives `apps:` and
+  `default_app:` instead of `surfaces:`, with the same app names and the same
+  default as the journeys (`use AshJourneys.Journeys, apps: …`):
+
+      use AshAcceptance.Spec,
+        apps: [main: [surfaces: MyApp.Journeys.Surfaces],
+               other: [surfaces: MyApp.Journeys.OtherSurfaces]],
+        default_app: :main,
+        personas: MyApp.Journeys.Personas,
+        world: MyApp.Journeys.World
+
+  A criterion then names the app its `act` is in with `app :other` (the default
+  app when it names none), and an observe block the app it observes in with
+  `observe app: :other, after: [...]` (the criterion's app when it names none).
+  Each app's options other than `surfaces:` are ignored here.
+
   A host that does not implement `roles/0` or `fixtures/0` cannot have a role or a
   fixture checked, so a criterion naming one is refused, not accepted unchecked.
 
@@ -51,7 +67,18 @@ defmodule AshAcceptance.Spec do
   use Spark.Dsl,
     default_extensions: [extensions: [AshAcceptance.Dsl]],
     opt_schema: [
-      surfaces: [type: :atom, required: true, doc: "The host's `AshJourneys.SurfaceRegistry`."],
+      surfaces: [
+        type: :atom,
+        doc: "The host's `AshJourneys.SurfaceRegistry`, for a spec about one app."
+      ],
+      apps: [
+        type: :keyword_list,
+        doc: "The apps its criteria are about, by name: each `[surfaces: registry]`."
+      ],
+      default_app: [
+        type: :atom,
+        doc: "The app a criterion is about when it names none. The first of `apps` by default."
+      ],
       personas: [type: :atom, required: true, doc: "The host's `AshJourneys.Persona`."],
       world: [type: :atom, required: true, doc: "The host's `AshJourneys.World`."],
       gettext: [type: :atom, doc: "The host's `Gettext.Backend`."]
@@ -61,14 +88,74 @@ defmodule AshAcceptance.Spec do
   def handle_opts(opts) do
     quote bind_quoted: [
             surfaces: opts[:surfaces],
+            apps: opts[:apps],
+            default_app: opts[:default_app],
             personas: opts[:personas],
             world: opts[:world],
             gettext: opts[:gettext]
           ] do
-      @persist {:surfaces, surfaces}
+      {apps, default_app} = AshAcceptance.Spec.apps!(surfaces, apps, default_app)
+      @persist {:apps, apps}
+      @persist {:default_app, default_app}
+      @persist {:surfaces, if(default_app, do: apps[default_app], else: surfaces)}
       @persist {:personas, personas}
       @persist {:world, world}
       @persist {:gettext, gettext}
+    end
+  end
+
+  @doc false
+  # The `surfaces:`/`apps:`/`default_app:` options as `{%{app => registry}, default}`.
+  # A spec about one app has no apps and no default: its criteria and evidence
+  # name no app, exactly as before apps existed.
+  def apps!(surfaces, apps, default_app) do
+    case {surfaces, apps} do
+      {nil, nil} ->
+        raise ArgumentError,
+              "use AshAcceptance.Spec: give `surfaces:` (one app) or `apps:` (one or more)"
+
+      {_surfaces, nil} ->
+        if default_app,
+          do: raise(ArgumentError, "use AshAcceptance.Spec: `default_app:` needs `apps:`")
+
+        {%{}, nil}
+
+      {nil, []} ->
+        raise ArgumentError, "use AshAcceptance.Spec: `apps:` names no app"
+
+      {nil, apps} ->
+        registries =
+          Map.new(apps, fn
+            {name, opts} when is_atom(name) and is_list(opts) ->
+              case opts[:surfaces] do
+                registry when is_atom(registry) and registry != nil ->
+                  {name, registry}
+
+                _other ->
+                  raise ArgumentError,
+                        "use AshAcceptance.Spec: app #{inspect(name)} names no `surfaces:`"
+              end
+
+            other ->
+              raise ArgumentError,
+                    "use AshAcceptance.Spec: #{inspect(other)} is not `name: [surfaces: registry]`"
+          end)
+
+        default = default_app || apps |> hd() |> elem(0)
+
+        if Map.has_key?(registries, default),
+          do: {registries, default},
+          else:
+            raise(
+              ArgumentError,
+              "use AshAcceptance.Spec: default_app #{inspect(default)} is not one of the apps " <>
+                inspect(Keyword.keys(apps))
+            )
+
+      {_surfaces, _apps} ->
+        raise ArgumentError,
+              "use AshAcceptance.Spec: give `surfaces:` or `apps:`, not both; " <>
+                "with `apps:` each app names its own `surfaces:`"
     end
   end
 end

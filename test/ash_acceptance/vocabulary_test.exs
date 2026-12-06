@@ -13,9 +13,11 @@ defmodule AshAcceptance.VocabularyTest do
 
   @existing [:open, :row_action, :fill, :next_step, :back, :submit, :open_row, :search]
   @anchored [:primary_action, :reveal, :select_card, :tab, :sort, :page]
+  @dom [:click, :select]
 
-  test "the export lists exactly the existing kinds and the anchored ones" do
-    assert Enum.sort(Vocabulary.interaction_kinds()) == Enum.sort(@existing ++ @anchored)
+  test "the export lists exactly the existing kinds, the anchored ones and the DOM ones" do
+    assert Enum.sort(Vocabulary.interaction_kinds()) == Enum.sort(@existing ++ @anchored ++ @dom)
+    refute :await in Vocabulary.interaction_kinds()
   end
 
   test "every kind has a known target shape" do
@@ -24,6 +26,8 @@ defmodule AshAcceptance.VocabularyTest do
 
     for kind <- @anchored, do: assert(Vocabulary.target_field(kind) == "anchor")
     assert Vocabulary.target_field(:back) == ["form", "anchor"]
+    for kind <- @dom, do: assert(Vocabulary.target_field(kind) == "anchor")
+    assert Vocabulary.target_field(:fill) == ["form", "anchor"]
     assert Vocabulary.target_field(:not_a_kind) == :unknown
     assert "anchor" in Vocabulary.target_fields()
   end

@@ -9,7 +9,11 @@ defmodule AshAcceptance.Evidence.Collect do
     * it is evidence (`AshJourneys.RunEvidence.classify/1`): captured, from a
       known clean tree, a first attempt, no flaky step, not errored;
     * it ran the tree being compiled (`tree.commit` and `tree.id` equal);
-    * its journey is declared, at the version and declaration hash it ran.
+    * its journey is declared, at the version and declaration hash it ran;
+    * every `await` its evidence steps recorded saw its record visible within
+      its bound. A runner errors a step whose await timed out or failed, so a
+      step recorded as passed or failed with such an await is a run that
+      contradicts itself, and none of it is read.
 
   Of a used run, only `AshJourneys.RunEvidence.evidence_steps/1` are atomised:
   steps that passed or failed on their first attempt. A step that passed on a
@@ -38,6 +42,7 @@ defmodule AshAcceptance.Evidence.Collect do
       :stack,
       :attempt,
       :name,
+      :app,
       :role,
       :surface,
       :step,
@@ -156,8 +161,40 @@ defmodule AshAcceptance.Evidence.Collect do
           end
       end
 
-    evidence ++ other_tree ++ declared
+    evidence ++ other_tree ++ declared ++ awaits(m)
   end
+
+  defp awaits(m) do
+    evidence = MapSet.new(RunEvidence.evidence_steps(m), & &1.name)
+
+    for step <- m.steps,
+        MapSet.member?(evidence, step.name),
+        a <- step.awaits || [],
+        not visible_within?(a) do
+      {:await_not_visible,
+       "step #{step.name} recorded its await of #{a["kind"]} #{a["binding"]} as #{await_text(a)}, " <>
+         "yet the step is #{step.status}: an await that did not see its record is an errored step"}
+    end
+  end
+
+  @doc false
+  # An await that saw its record within its own bound.
+  def visible_within?(%{"status" => "visible", "waited_ms" => waited, "within" => within})
+      when is_integer(waited) and is_integer(within),
+      do: waited <= within
+
+  def visible_within?(_await), do: false
+
+  @doc false
+  def await_text(%{"status" => "visible"} = a), do: "visible after #{a["waited_ms"]} ms"
+
+  def await_text(%{"status" => "timeout"} = a) do
+    stalled = if a["stalled_at"], do: ", stalled at #{a["stalled_at"]}", else: ""
+    "timed out after #{a["waited_ms"]} ms#{stalled}"
+  end
+
+  def await_text(%{"status" => "error"} = a), do: "failed: #{a["reason"] || "no reason given"}"
+  def await_text(a), do: "#{inspect(a["status"])}"
 
   defp steps(%Run{manifest: m} = run, %{ir: journey_ir}) do
     roles = Map.new(journey_ir["personas"], &{&1["name"], &1["role"]})
@@ -174,6 +211,7 @@ defmodule AshAcceptance.Evidence.Collect do
         stack: m.stack,
         attempt: m.retries + 1,
         name: step.name,
+        app: ir["app"],
         role: roles[ir["as"]],
         surface: ir["surface"],
         step: step,
@@ -194,6 +232,7 @@ defmodule AshAcceptance.Evidence.Collect do
       attempt: s.attempt,
       stack: s.stack,
       step: s.name,
+      app: s.app,
       role: s.role,
       surface: s.surface,
       key: key
@@ -258,6 +297,22 @@ defmodule AshAcceptance.Evidence.Collect do
         )
       end
 
+    requests =
+      for {r, n} <- Enum.with_index(step.requests || []) do
+        EvAtom.new(address(s, "request.#{n}"), :request, request_text(r), r)
+      end
+
+    awaits =
+      for {a, n} <- Enum.with_index(step.awaits || []) do
+        EvAtom.new(
+          address(s, "await.#{n}"),
+          :await,
+          "Await: #{a["kind"]} #{a["binding"]} in app #{a["app"]}: #{await_text(a)} " <>
+            "(bound #{a["within"]} ms, #{a["attempts"]} asks).",
+          a
+        )
+      end
+
     figures =
       for f <- step.figures do
         transcription =
@@ -275,9 +330,35 @@ defmodule AshAcceptance.Evidence.Collect do
         )
       end
 
-    [record, url, a11y | records ++ interactions ++ expectations ++ audit ++ figures]
+    [
+      record,
+      url,
+      a11y
+      | records ++ interactions ++ expectations ++ audit ++ requests ++ awaits ++ figures
+    ]
     |> Enum.reject(&is_nil/1)
     |> Map.new(&{&1.key, &1})
+  end
+
+  defp request_text(r) do
+    what =
+      case r do
+        %{"operation" => op} when is_binary(op) ->
+          "GraphQL #{r["operation_type"] || "operation"} #{op} (#{r["method"]} #{r["route"]})"
+
+        _http ->
+          "#{r["method"]} #{r["route"]}"
+      end
+
+    status = if r["status"], do: "answered #{r["status"]}", else: "no answer seen"
+
+    server =
+      case r["server"] do
+        %{"span_id" => span} -> "; server span #{span}"
+        _none -> "; no server span recorded"
+      end
+
+    "Request to app #{r["app"]}: #{what}, #{status} (seen by #{r["source"]})#{server}."
   end
 
   defp measured(%{"status" => "measured"} = m, fun) do

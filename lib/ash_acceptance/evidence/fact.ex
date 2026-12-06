@@ -10,7 +10,8 @@ defmodule AshAcceptance.Evidence.Fact do
     * `partition`: `:in`, `:out` or `:unknown`;
     * `reason`: why, for a person;
     * `atoms`: the ids of the atoms it read;
-    * `run`, `locale`, `stack`, `journey`, `step`: where;
+    * `run`, `locale`, `stack`, `journey`, `step`: where; `app`, the app the
+      step it read walks, in a spec about more than one (`nil` otherwise);
     * `contradiction?`: found by the contradiction search (a run that is not a
       candidate of the criterion), not by the plan's candidates.
 
@@ -38,6 +39,7 @@ defmodule AshAcceptance.Evidence.Fact do
     :stack,
     :journey,
     :step,
+    :app,
     atoms: [],
     contradiction?: false
   ]
@@ -57,12 +59,16 @@ defmodule AshAcceptance.Evidence.Fact do
           stack: String.t() | nil,
           journey: String.t() | nil,
           step: String.t() | nil,
+          app: String.t() | nil,
           atoms: [String.t()],
           contradiction?: boolean()
         }
 
-  @doc "The fact as JSON data."
+  @doc "The fact as JSON data (`app` only when it has one)."
   @spec to_json(t()) :: map()
+  def to_json(%__MODULE__{app: app} = f) when is_binary(app),
+    do: f |> Map.put(:app, nil) |> to_json() |> Map.put("app", app)
+
   def to_json(%__MODULE__{} = f) do
     %{
       "subject" => f.subject,

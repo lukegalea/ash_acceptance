@@ -26,9 +26,30 @@ defmodule AshAcceptance.Info do
     item(module, item)
   end
 
-  @doc "The module's `AshJourneys.SurfaceRegistry` (its `surfaces:` option)."
+  @doc "The module's `AshJourneys.SurfaceRegistry` (its `surfaces:` option, or its default app's)."
   @spec surface_registry(module()) :: module()
   def surface_registry(module), do: Spark.Dsl.Extension.get_persisted(module, :surfaces)
+
+  @doc """
+  The registry of app `app` (an atom, or its name as the IR writes it); the
+  default app's for `nil`. `nil` for an app the spec does not declare.
+  """
+  @spec surface_registry(module(), atom() | String.t() | nil) :: module() | nil
+  def surface_registry(module, nil), do: surface_registry(module)
+
+  def surface_registry(module, app) do
+    Enum.find_value(apps(module), fn {name, registry} ->
+      if name == app or Atom.to_string(name) == app, do: registry
+    end)
+  end
+
+  @doc "The apps the spec's criteria are about, name to registry: `%{}` for a spec about one app."
+  @spec apps(module()) :: %{atom() => module()}
+  def apps(module), do: Spark.Dsl.Extension.get_persisted(module, :apps, %{})
+
+  @doc "The app a criterion is about when it names none, or `nil` for a spec about one app."
+  @spec default_app(module()) :: atom() | nil
+  def default_app(module), do: Spark.Dsl.Extension.get_persisted(module, :default_app)
 
   @doc "The module's `AshJourneys.Persona` (its `personas:` option)."
   @spec persona_module(module()) :: module()

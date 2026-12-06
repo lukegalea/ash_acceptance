@@ -4,6 +4,27 @@
 
 First version.
 
+- More than one app: a spec gives `apps:` and `default_app:` (as the journeys
+  do) instead of `surfaces:`; a criterion names the app its act is in with
+  `app`, and an observe block the app it observes in with `observe app:`. The
+  IR records an app only where it is not the default (a block's, where it is
+  not its criterion's), so a spec about one app keeps its hashes. The plan
+  matches only steps walking the criterion's app, and `after:` interactions
+  only in the block's app; a criterion whose act is only performed in another
+  app is `unreachable` on the `app` dimension. Atoms of a step in another app
+  carry its `app` in their address, and each fact names the app of the step it
+  read. DOM interactions (`click`, `select`, and `fill` on a surface not drawn
+  with A2UI) are in the vocabulary; `await` is not an interaction.
+- `request` (the step sent a request and it was answered: decided by the
+  browser's capture), `served` (the app's backend handled it: decided only by
+  the span the backend recorded for the request in the request's own trace,
+  never by the capture alone, so a capture-only `served` is `unknown`), and
+  `visible` (a bound record became visible to the step's app within a bound,
+  as the step's `await` measured it; a timed-out, failed or unrecorded await
+  is `unknown`). A run whose evidence step recorded an await that did not see
+  its record within its bound is not evidence (`await_not_visible`). Needs
+  ash_journeys with requests' `trace_id` and `server` span (1554c7e).
+
 - Deterministic criteria: `deterministic true` on a criterion declares it
   decided by its deterministic observations alone. It may have no `judged`
   observation and must observe (both refused at compile time), the judge does

@@ -1,7 +1,7 @@
 defmodule AshAcceptance.Evidence.Observe do
   @moduledoc """
   The deterministic observations (`rows`, `cell`, `text`, `untranslated`,
-  `lands_on`, `record`), each evaluated over one evidence step of one run into
+  `lands_on`, `record`, `request`, `served`, `visible`), each evaluated over one evidence step of one run into
   an `AshAcceptance.Evidence.Fact`: `in`, `out` or `unknown`. No model, no
   network, no clock: the same evidence gives the same facts, byte for byte.
 
@@ -50,6 +50,29 @@ defmodule AshAcceptance.Evidence.Observe do
       that fixture with those attributes, else the fixture's record in the
       surface's data model (`_values` first). Absent: `unknown`.
 
+    * `request: req, status:`: the step's captured requests to the app's API
+      (`app:`, else the app the step walks) that match `req` (a GraphQL
+      operation and type, or an HTTP method and route). A claim about the
+      client, so the capture decides it: answered below 400 (or with `status`
+      when given) `in`; answered otherwise `out`; none captured, or one with no
+      answer seen, `unknown`. A capture that missed a request is not proof it
+      was not sent, so none captured is never `out`.
+    * `served: req`: the same requests, as a claim about the server. **The
+      browser's capture never decides it alone**: a request answered below 400
+      is `in` only when the run recorded the span the app's backend wrote for it
+      (`"server"`), and that span is in the request's own trace (its
+      `"trace_id"`). A span of another trace, a request with no trace id, or no
+      span at all is `unknown`. A request answered with 400 or more is `out`.
+    * `visible: {kind, fixture}, within:`: the step's `await` of `kind` on a
+      binding of the fixture, as the run measured it: visible within `within`
+      (else the await's own bound) `in`; visible later `out`. Timed out,
+      failed, or not recorded: `unknown`, never `in`. (A run with such an await
+      is not evidence at all: `AshAcceptance.Evidence.Collect`.)
+
+  Each fact names the app of the step it read (`Fact.app`), in a spec about more
+  than one: the step's own app as its journey IR writes it, else the spec's
+  default app. Tables are found in that app's registry.
+
   A value compared with is resolved per run: `t(msgid)` in the run's locale
   from the spec's catalogs (no translation: `unknown`), `fixture(key, attr)`
   from the host's `AshAcceptance.Evidence.World` (`:unknown`: `unknown`).
@@ -61,33 +84,40 @@ defmodule AshAcceptance.Evidence.Observe do
 
   @typedoc "What an evaluation needs beyond the step: the criterion and the host's modules."
   @type env :: %{
-          criterion: map(),
-          registry: module() | nil,
-          catalog: Catalog.t() | nil,
-          world: module() | nil
+          required(:criterion) => map(),
+          required(:registry) => module() | nil,
+          optional(:registries) => %{(String.t() | nil) => module()},
+          optional(:default_app) => String.t() | nil,
+          required(:catalog) => Catalog.t() | nil,
+          required(:world) => module() | nil
         }
 
   # --- locating the step a block reads --------------------------------------------
 
   @doc """
   Where observe block `block` of criterion IR `ir` reads, in journey IR
-  `journey` from candidate step `step`: `{:ok, %{act: {step, node}, after:
+  `journey` from candidate step `step` (`default_app`: the spec's default app,
+  `nil` for a spec about one app): `{:ok, %{act: {step, node}, after:
   [{step, node}], reads: step}}`, or `:error` when the act or an `after`
   interaction is not found in order.
   """
-  @spec locate(map(), map(), map(), String.t()) :: {:ok, map()} | :error
-  def locate(ir, block, journey, step) do
+  @spec locate(map(), map(), map(), String.t(), String.t() | nil) :: {:ok, map()} | :error
+  def locate(ir, block, journey, step, default_app \\ nil) do
     nodes =
       for s <- journey["steps"], {node, index} <- Enum.with_index(s["body"]) do
-        %{step: s["name"], index: index, node: node}
+        %{step: s["name"], index: index, node: node, app: s["app"]}
       end
+
+    app = AshAcceptance.Plan.block_app(ir, block, default_app)
 
     with at when at != nil <-
            Enum.find_index(
              nodes,
-             &(&1.step == step and AshAcceptance.Plan.performs?(&1.node, ir["act"]))
+             &(&1.step == step and &1.app == ir["app"] and
+                 AshAcceptance.Plan.performs?(&1.node, ir["act"]))
            ),
-         {:ok, afters} <- follow(block["after"] || [], Enum.drop(nodes, at + 1), []) do
+         rest = nodes |> Enum.drop(at + 1) |> Enum.filter(&(&1.app == app)),
+         {:ok, afters} <- follow(block["after"] || [], rest, []) do
       act = Enum.at(nodes, at)
 
       reads =
@@ -175,6 +205,7 @@ defmodule AshAcceptance.Evidence.Observe do
       stack: reads.stack,
       journey: reads.journey,
       step: reads.name,
+      app: Map.get(reads, :app) || env[:default_app],
       atoms: atoms |> Enum.reject(&is_nil/1) |> Enum.uniq() |> Enum.sort()
     }
   end
@@ -393,8 +424,170 @@ defmodule AshAcceptance.Evidence.Observe do
     |> unknown_or()
   end
 
+  defp evaluate(%{"type" => "request", "request" => req} = o, s, env) do
+    case matching_requests(o, req, s, env) do
+      {:unknown, _reason, _atoms} = unknown ->
+        unknown
+
+      {:ok, matched, what} ->
+        atoms = Enum.map(matched, &elem(&1, 1))
+        wanted = o["status"]
+
+        cond do
+          refused = Enum.find(matched, fn {r, _} -> answered?(r) and not ok?(r, wanted) end) ->
+            {:out, "#{what} was answered #{elem(refused, 0)["status"]}#{status_text(wanted)}",
+             atoms}
+
+          Enum.all?(matched, fn {r, _} -> answered?(r) end) ->
+            {:in, "#{what} was sent and answered #{answers(matched)}", atoms}
+
+          true ->
+            {:unknown, "#{what} was sent, but no answer to it was seen", atoms}
+        end
+    end
+  end
+
+  defp evaluate(%{"type" => "served", "request" => req} = o, s, env) do
+    case matching_requests(o, req, s, env) do
+      {:unknown, _reason, _atoms} = unknown ->
+        unknown
+
+      {:ok, matched, what} ->
+        atoms = Enum.map(matched, &elem(&1, 1))
+        backed = Enum.filter(matched, fn {r, _} -> served_by_span?(r) end)
+
+        cond do
+          refused = Enum.find(matched, fn {r, _} -> answered?(r) and not ok?(r, nil) end) ->
+            {:out, "#{what} was answered #{elem(refused, 0)["status"]} by the server", atoms}
+
+          (ok = Enum.find(backed, fn {r, _} -> answered?(r) end)) != nil ->
+            {r, _} = ok
+
+            {:in,
+             "the app's backend recorded span #{r["server"]["span_id"]} for #{what}, in its trace #{r["trace_id"]}",
+             atoms}
+
+          backed != [] ->
+            {:unknown,
+             "the app's backend recorded a span for #{what}, but no answer to it was seen", atoms}
+
+          Enum.any?(matched, fn {r, _} -> is_map(r["server"]) end) ->
+            {:unknown,
+             "the server span recorded for #{what} is not in the request's own trace, so it is not proof the server handled it",
+             atoms}
+
+          true ->
+            {:unknown,
+             "only the browser's capture of #{what}: no server-side observation (a span from the app's backend) backs it",
+             atoms}
+        end
+    end
+  end
+
+  defp evaluate(%{"type" => "visible", "visible" => [kind, ref]} = o, s, env) do
+    with {:ok, fixture} <- fixture(env, ref) do
+      bindings =
+        for {name, f} <- (s.journey_ir["world"] || %{})["bind"] || %{}, f == fixture, do: name
+
+      awaits =
+        for {a, n} <- Enum.with_index((s.step && s.step.awaits) || []),
+            a["kind"] == kind,
+            a["binding"] in bindings,
+            do: {a, atom_id(s, "await.#{n}")}
+
+      what = "#{kind} #{inspect(fixture)}"
+      atoms = Enum.map(awaits, &elem(&1, 1))
+
+      case awaits do
+        [] ->
+          {:unknown, "step #{s.name} recorded no await of #{what}: its visibility is unmeasured",
+           []}
+
+        awaits ->
+          if bad = Enum.find(awaits, fn {a, _} -> not Collect.visible_within?(a) end) do
+            {a, _} = bad
+
+            {:unknown,
+             "the await of #{what} #{Collect.await_text(a)}: an errored wait is never a pass",
+             atoms}
+          else
+            bound = o["within"]
+            slowest = awaits |> Enum.map(fn {a, _} -> a["waited_ms"] end) |> Enum.max()
+            limit = bound || awaits |> Enum.map(fn {a, _} -> a["within"] end) |> Enum.min()
+
+            if slowest <= limit,
+              do: {:in, "#{what} was visible after #{slowest} ms (at most #{limit} ms)", atoms},
+              else:
+                {:out, "#{what} took #{slowest} ms to be visible (at most #{limit} ms)", atoms}
+          end
+      end
+    end
+    |> unknown_or()
+  end
+
   defp evaluate(%{"type" => type}, _s, _env),
     do: {:unknown, "#{type} is not a deterministic observation", []}
+
+  # The step's captured requests to `app`'s API matching the IR request `req`,
+  # with their atom ids. None captured is `unknown`: a capture is not proof of
+  # absence.
+  defp matching_requests(o, req, s, env) do
+    app = o["app"] || Map.get(s, :app) || env[:default_app]
+    what = request_text(req)
+    requests = (s.step && s.step.requests) || []
+
+    matched =
+      for {r, n} <- Enum.with_index(requests),
+          app == nil or r["app"] == app,
+          request_matches?(r, req),
+          do: {r, atom_id(s, "request.#{n}")}
+
+    if matched == [],
+      do:
+        {:unknown,
+         "step #{s.name} recorded no #{what}#{if app, do: " to app #{app}", else: ""}: an absent capture is not proof it was not sent",
+         []},
+      else: {:ok, matched, what}
+  end
+
+  defp request_matches?(r, %{"protocol" => "graphql"} = req),
+    do:
+      r["operation"] == req["operation"] and
+        (r["operation_type"] == nil or r["operation_type"] == req["operation_type"])
+
+  defp request_matches?(r, %{"protocol" => "http"} = req),
+    do: String.upcase(to_string(r["method"])) == req["method"] and r["route"] == req["route"]
+
+  defp request_matches?(_r, _req), do: false
+
+  defp request_text(%{"protocol" => "graphql"} = req),
+    do: "the GraphQL #{req["operation_type"]} #{req["operation"]}"
+
+  defp request_text(%{"protocol" => "http"} = req), do: "#{req["method"]} #{req["route"]}"
+  defp request_text(req), do: inspect(req)
+
+  defp answered?(r), do: is_integer(r["status"])
+
+  defp ok?(r, nil), do: r["status"] < 400
+  defp ok?(r, wanted), do: r["status"] == wanted
+
+  defp status_text(nil), do: ""
+  defp status_text(wanted), do: " (#{wanted} expected)"
+
+  defp answers(matched),
+    do: matched |> Enum.map(fn {r, _} -> r["status"] end) |> Enum.uniq() |> Enum.join(", ")
+
+  # The span the app's backend recorded for the request, in the request's own
+  # trace. A span of another trace, or a request that carried no trace id, is
+  # not proof the server handled this request.
+  defp served_by_span?(%{
+         "trace_id" => trace,
+         "server" => %{"trace_id" => trace, "span_id" => span}
+       })
+       when is_binary(trace) and trace != "" and is_binary(span) and span != "",
+       do: true
+
+  defp served_by_span?(_request), do: false
 
   defp unknown_or({:unknown, reason}), do: {:unknown, reason, []}
   defp unknown_or({:unknown, reason, atoms}), do: {:unknown, reason, atoms}
@@ -504,7 +697,7 @@ defmodule AshAcceptance.Evidence.Observe do
 
   defp records(s, env, table) do
     with {:ok, value} <- data_model(s),
-         {:ok, path} <- records_path(env, s.surface, table) do
+         {:ok, path} <- records_path(env, s, table) do
       case pointer(value, path) do
         list when is_list(list) -> {:ok, Enum.filter(list, &is_map/1), path}
         _ -> {:unknown, "the data model holds no records at #{path} for table #{table}"}
@@ -512,10 +705,24 @@ defmodule AshAcceptance.Evidence.Observe do
     end
   end
 
-  defp records_path(%{registry: nil}, _surface, table),
-    do: {:unknown, "no surface registry to find table #{table}'s records in"}
+  defp records_path(env, s, table) do
+    case registry_for(env, s) do
+      nil -> {:unknown, "no surface registry to find table #{table}'s records in"}
+      registry -> records_path_in(registry, s.surface, table)
+    end
+  end
 
-  defp records_path(%{registry: registry}, surface, table) do
+  # The registry of the app the step walks: its IR app's, else the default's.
+  defp registry_for(%{registries: registries} = env, s) when is_map(registries) do
+    case Map.get(s, :app) do
+      nil -> env.registry
+      app -> Map.get(registries, app)
+    end
+  end
+
+  defp registry_for(env, _s), do: env.registry
+
+  defp records_path_in(registry, surface, table) do
     with {:ok, surface} <- existing_atom(surface),
          {:ok, %{records_path: path}} <- AshAcceptance.Vocabulary.table(registry, surface, table) do
       {:ok, path}

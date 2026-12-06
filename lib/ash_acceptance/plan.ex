@@ -15,9 +15,11 @@ defmodule AshAcceptance.Plan do
        given `clock: :relative` needs a world that pins none;
     5. `interaction`: the step performs the criterion's `act` (same kind, surface
        and target), as that persona;
-    6. `after`: each observe block's `after` interactions follow it, in order, in
-       the same journey;
-    7. `locale` and `stack`: its journey runs in at least one of the criterion's
+    6. `app`: the step walks the criterion's app (the IRs' `"app"`, absent for
+       the default app on both sides);
+    7. `after`: each observe block's `after` interactions follow it, in order, in
+       the same journey, each in a step walking the block's app;
+    8. `locale` and `stack`: its journey runs in at least one of the criterion's
        locales and stacks (when it names any).
 
   Each criterion gets a status:
@@ -79,8 +81,8 @@ defmodule AshAcceptance.Plan do
   defp criterion(_id, %{ir: %{"observe" => []}}, _journeys),
     do: %{"status" => "attested", "candidates" => [], "missing" => []}
 
-  defp criterion(_id, %{ir: ir}, journeys) do
-    case match(ir, journeys) do
+  defp criterion(_id, %{ir: ir} = entry, journeys) do
+    case match(ir, journeys, default_app(entry)) do
       {:missing, dimension} ->
         %{"status" => "unreachable", "candidates" => [], "missing" => [dimension]}
 
@@ -90,7 +92,7 @@ defmodule AshAcceptance.Plan do
   end
 
   # Steps 1-6: the candidates, or the first dimension where they ran out.
-  defp match(ir, journeys) do
+  defp match(ir, journeys, default) do
     fixtures = needed_fixtures(ir)
 
     with {:ok, journeys} <-
@@ -104,10 +106,22 @@ defmodule AshAcceptance.Plan do
            ),
          {:ok, journeys} <- fixtures(journeys, fixtures),
          {:ok, journeys} <- clock(journeys, ir["given"]["clock"]),
-         {:ok, candidates} <- interaction(journeys, ir) do
-      afters(candidates, ir)
+         {:ok, candidates} <- interaction(journeys, ir),
+         {:ok, candidates} <- app(candidates, ir) do
+      afters(candidates, ir, default)
     end
   end
+
+  @doc false
+  # The spec's default app, as the IR names it: `nil` for a spec about one app.
+  def default_app(%{module: module}) when is_atom(module) and module != nil do
+    case AshAcceptance.Info.default_app(module) do
+      nil -> nil
+      app -> Atom.to_string(app)
+    end
+  end
+
+  def default_app(_entry), do: nil
 
   defp stage([], dimension, value, detail), do: {:missing, missing(dimension, value, detail)}
   defp stage(journeys, _dimension, _value, _detail), do: {:ok, journeys}
@@ -175,9 +189,41 @@ defmodule AshAcceptance.Plan do
     roles = roles(journey)
 
     for step <- journey["steps"], node <- step["body"] do
-      %{journey: journey, step: step["name"], role: roles[step["as"]], node: node}
+      %{
+        journey: journey,
+        step: step["name"],
+        role: roles[step["as"]],
+        app: step["app"],
+        node: node
+      }
     end
     |> Enum.with_index()
+  end
+
+  defp app(candidates, ir) do
+    stage(
+      Enum.filter(candidates, fn {at, _index} -> at.app == ir["app"] end),
+      "app",
+      ir["app"] || "default",
+      "every step performing the act walks another app than #{app_text(ir["app"])}"
+    )
+  end
+
+  defp app_text(nil), do: "the default app"
+  defp app_text(app), do: "app #{app}"
+
+  @doc """
+  The app an observe block of criterion IR `ir` observes in, as a journey step's
+  IR writes it: the block's `"app"`, else the criterion's, with `nil` for the
+  spec's default app `default` (whose name a block in it does write, when its
+  criterion is about another app).
+  """
+  @spec block_app(map(), map(), String.t() | nil) :: String.t() | nil
+  def block_app(ir, block, default) do
+    case block["app"] || ir["app"] do
+      ^default -> nil
+      app -> app
+    end
   end
 
   defp interaction(journeys, %{"act" => act, "as" => role}) do
@@ -227,8 +273,10 @@ defmodule AshAcceptance.Plan do
   defp act_text(%{"type" => type, "surface" => surface, "target" => target}),
     do: "#{type} #{target} on #{surface}"
 
-  defp afters(candidates, ir) do
-    blocks = for %{"after" => [_ | _] = sequence} <- ir["observe"], do: sequence
+  defp afters(candidates, ir, default) do
+    blocks =
+      for %{"after" => [_ | _] = sequence} = block <- ir["observe"],
+          do: {sequence, block_app(ir, block, default)}
 
     keep =
       Enum.filter(candidates, fn {%{journey: journey}, index} ->
@@ -236,9 +284,11 @@ defmodule AshAcceptance.Plan do
           journey
           |> nodes()
           |> Enum.drop(index + 1)
-          |> Enum.map(fn {%{node: node}, _} -> node end)
+          |> Enum.map(fn {at, _} -> at end)
 
-        Enum.all?(blocks, &in_order?(&1, rest))
+        Enum.all?(blocks, fn {sequence, app} ->
+          in_order?(sequence, Enum.filter(rest, &(&1.app == app)))
+        end)
       end)
 
     case keep do
@@ -246,8 +296,8 @@ defmodule AshAcceptance.Plan do
         {:missing,
          missing(
            "after",
-           List.first(blocks),
-           "no candidate step is followed, in its journey, by #{Enum.map_join(List.first(blocks), ", then ", &act_text/1)}"
+           blocks |> List.first() |> elem(0),
+           "no candidate step is followed, in its journey, by #{Enum.map_join(blocks |> List.first() |> elem(0), ", then ", &act_text/1)}"
          )}
 
       keep ->
@@ -258,7 +308,7 @@ defmodule AshAcceptance.Plan do
   defp in_order?([], _nodes), do: true
   defp in_order?(_wanted, []), do: false
 
-  defp in_order?([act | rest] = wanted, [node | nodes]) do
+  defp in_order?([act | rest] = wanted, [%{node: node} | nodes]) do
     if performs?(node, act), do: in_order?(rest, nodes), else: in_order?(wanted, nodes)
   end
 

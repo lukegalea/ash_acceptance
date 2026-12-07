@@ -880,12 +880,26 @@ defmodule AshAcceptance.Compile do
     end
   end
 
-  # Every atom some criterion's evidence names, as JSON data.
+  # Every atom some criterion's evidence names and every atom a decision judged, as
+  # JSON data: a decision on an atom the candidate did not carry could only be
+  # checked for shape against its ledger entry, never for content.
   defp evidence_atoms(criteria, collected) do
     for c <- criteria,
-        {id, _digest} <- c["evidence"] || %{},
+        id <- atom_ids(c),
+        atom = collected.atoms[id],
         into: %{},
-        do: {id, AshAcceptance.Evidence.Atom.to_json(collected.atoms[id])}
+        do: {id, AshAcceptance.Evidence.Atom.to_json(atom)}
+  end
+
+  defp atom_ids(criterion) do
+    named = for {id, _digest} <- criterion["evidence"] || %{}, do: id
+
+    decided =
+      for result <- (criterion["judged"] || []) ++ (criterion["contradictions"] || []),
+          decision <- result["decisions"] || [],
+          do: decision["atom"]
+
+    Enum.uniq(named ++ decided)
   end
 
   # The digest of every atom a criterion's facts read or its judgments shortlisted.

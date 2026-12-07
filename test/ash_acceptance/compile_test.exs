@@ -94,7 +94,7 @@ defmodule AshAcceptance.CompileTest do
   end
 
   test "every decision and verdict is in the ledger, with its versions" do
-    {:ok, _candidate} = compile([revoke("fr")])
+    {:ok, candidate} = compile([revoke("fr")])
     entries = drain_ledger()
     assert Enum.any?(entries, &(&1["answer_kind"] == "decision"))
     verdicts = Enum.filter(entries, &(&1["answer_kind"] == "verdict"))
@@ -108,6 +108,23 @@ defmodule AshAcceptance.CompileTest do
       assert e["atom_ids"] != []
       assert e["tree"]["commit"] == tree().commit
     end
+
+    # The candidate carries every atom a decision judged, not only the ones a
+    # criterion's evidence names: a ledger decision is checked against it, never
+    # for shape alone. The judged observation decides more atoms than it shortlists.
+    evidence_ids =
+      candidate.criteria
+      |> Enum.flat_map(&Map.keys(&1["evidence"] || %{}))
+      |> MapSet.new()
+
+    decided_ids =
+      entries
+      |> Enum.filter(&(&1["answer_kind"] == "decision"))
+      |> Enum.flat_map(& &1["atom_ids"])
+      |> MapSet.new()
+
+    assert MapSet.subset?(decided_ids, MapSet.new(Map.keys(candidate.atoms)))
+    refute MapSet.subset?(decided_ids, evidence_ids)
 
     # No admission without a recorded band table version.
     assert Enum.all?(verdicts, &(&1["band"] != "admitted" or is_binary(&1["band_table_version"])))

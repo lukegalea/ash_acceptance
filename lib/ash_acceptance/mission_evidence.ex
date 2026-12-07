@@ -255,7 +255,9 @@ defmodule AshAcceptance.MissionEvidence do
     %{
       scope: scope(options, env),
       collected_at:
-        runs |> Enum.map(& &1.decided_at) |> Enum.max_by(&DateTime.to_unix(&1, :microsecond), fn -> nil end),
+        runs
+        |> Enum.map(& &1.decided_at)
+        |> Enum.max_by(&DateTime.to_unix(&1, :microsecond), fn -> nil end),
       checks: runs |> Enum.sort_by(& &1.check.id) |> Enum.map(& &1.check),
       source: %{
         "mission" => options.mission,

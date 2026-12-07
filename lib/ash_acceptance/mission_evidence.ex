@@ -11,7 +11,8 @@ defmodule AshAcceptance.MissionEvidence do
         use AshAcceptance.MissionEvidence,
           mission: "release-notes",
           controls: ["CC8.1"],
-          runs: {MyApp.Missions, :decided_runs, []}
+          runs: {MyApp.Missions, :decided_runs, []},
+          ci_jobs: %{"test" => "test", "compile" => "compile"}
       end
 
   and names it in the control file row by the `mission:` reference scheme
@@ -37,15 +38,26 @@ defmodule AshAcceptance.MissionEvidence do
       where `verdict` is the run's verdict as its done-condition recorded it
       (`met`, `not_met`, ...) and `run` carries the code checks the
       done-condition read. Or `{:error, reason}`.
+    * `:ci_jobs` (required): a map of a check's kind (`"compile"`, `"test"`,
+      `"probe"`, ...) to the CI job name or names that may attest a check of
+      that kind; `"*"` is the default for kinds it does not name. This binds a
+      run's checks to the jobs that ran their commands, so a docs-lint job
+      cannot attest a `test` check (`AshAcceptance.AgentRun.Attestation.of/3`).
+      It is required, and every value must be a non-empty job name or a
+      non-empty list of them: a mission is compliance evidence, and an
+      unbound check lets any first-attempt success on the run's tree attest it.
+      `AshAcceptance.AgentRun.Attestation.of/2` remains the unbound form for
+      hosts that do not declare this binding.
 
   ## What counts
 
   A run counts only when its evidence is attested to a release
   (`AshAcceptance.AgentRun.Attestation`): it has at least one code check, every
   one of them is attested, and they agree on one source tree and one environment. A
-  run whose checks the host ran on its own, with no CI job behind them, is
-  evidence that its code held where it ran, not that a release holds, so it is
-  left out: it neither passes nor fails a control.
+  check is attested only by one of the `:ci_jobs` its kind is bound to
+  (`Attestation.of/3`). A run whose checks the host ran on its own, with no CI
+  job behind them, is evidence that its code held where it ran, not that a
+  release holds, so it is left out: it neither passes nor fails a control.
 
   A counted run is one check of the producer's result: `:pass` when its verdict
   is `met` (or `attested`), `:fail` when it is `not_met`. Any other verdict
@@ -73,7 +85,15 @@ defmodule AshAcceptance.MissionEvidence do
   @failing ~w(not_met)
 
   @typedoc "The options `use` takes, checked (see the moduledoc)."
-  @type options :: %{mission: String.t(), controls: [String.t()], runs: mfa_spec()}
+  @type options :: %{
+          mission: String.t(),
+          controls: [String.t()],
+          runs: mfa_spec(),
+          ci_jobs: ci_jobs()
+        }
+
+  @typedoc "Check kind to the CI job name or names that may attest it."
+  @type ci_jobs :: %{String.t() => String.t() | [String.t()]}
 
   @typedoc "Where the runs come from: `{module, function, args}`."
   @type mfa_spec :: {module(), atom(), [term()]}
@@ -113,6 +133,7 @@ defmodule AshAcceptance.MissionEvidence do
     mission = Keyword.get(opts, :mission)
     controls = Keyword.get(opts, :controls)
     runs = Keyword.get(opts, :runs)
+    ci_jobs = Keyword.get(opts, :ci_jobs)
 
     cond do
       not (is_binary(mission) and String.trim(mission) != "" and
@@ -126,10 +147,32 @@ defmodule AshAcceptance.MissionEvidence do
       not match?({m, f, a} when is_atom(m) and is_atom(f) and is_list(a), runs) ->
         raise ArgumentError, "mission evidence needs :runs as {module, function, args}"
 
+      not valid_ci_jobs?(ci_jobs) ->
+        raise ArgumentError,
+              "mission evidence needs :ci_jobs, a non-empty map of check kind " <>
+                "(\"compile\", \"test\", \"probe\", ...) to the CI job name or names " <>
+                "that may attest it"
+
       true ->
-        %{mission: mission, controls: Enum.uniq(controls), runs: runs}
+        %{mission: mission, controls: Enum.uniq(controls), runs: runs, ci_jobs: ci_jobs}
     end
   end
+
+  defp valid_ci_jobs?(ci_jobs) when is_map(ci_jobs) and map_size(ci_jobs) > 0 do
+    Enum.all?(ci_jobs, fn {kind, jobs} -> job_name?(kind) and job_names?(jobs) end)
+  end
+
+  defp valid_ci_jobs?(_other), do: false
+
+  defp job_names?(name) when is_binary(name), do: job_name?(name)
+
+  defp job_names?(names) when is_list(names) and names != [] do
+    Enum.all?(names, &job_name?/1)
+  end
+
+  defp job_names?(_other), do: false
+
+  defp job_name?(name), do: is_binary(name) and String.trim(name) != ""
 
   @doc "The producer name of a mission: `mission:<mission>`."
   @spec producer(options() | String.t()) :: String.t()
@@ -207,7 +250,7 @@ defmodule AshAcceptance.MissionEvidence do
       end
 
     with status when status != nil <- status,
-         {:ok, attestations} <- attestations(run),
+         {:ok, attestations} <- attestations(options, run),
          [env] <- attestations |> Enum.map(& &1["environment"]) |> Enum.uniq(),
          [tree] <- attestations |> Enum.map(& &1["tree"]) |> Enum.uniq() do
       %{
@@ -228,9 +271,10 @@ defmodule AshAcceptance.MissionEvidence do
     end
   end
 
-  defp attestations(%AgentRun{checks: checks} = run) when is_list(checks) and checks != [] do
+  defp attestations(options, %AgentRun{checks: checks} = run)
+       when is_list(checks) and checks != [] do
     Enum.reduce_while(checks, {:ok, []}, fn c, {:ok, acc} ->
-      case Attestation.of(run, c) do
+      case Attestation.of(run, c, ci_jobs: options.ci_jobs) do
         {:attested, a} -> {:cont, {:ok, [Map.put(a, "check", c["id"]) | acc]}}
         {:unattested, _} -> {:halt, :unattested}
       end
@@ -241,7 +285,7 @@ defmodule AshAcceptance.MissionEvidence do
     end
   end
 
-  defp attestations(_run), do: :unattested
+  defp attestations(_options, _run), do: :unattested
 
   defp detail(attestations) do
     Enum.map_join(attestations, "; ", fn a ->

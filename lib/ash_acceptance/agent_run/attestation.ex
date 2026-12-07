@@ -40,6 +40,24 @@ defmodule AshAcceptance.AgentRun.Attestation do
   it to that release. Whether a job really concluded as recorded is the host's to
   establish when it records it (`AshJourneys.CiJob.fetch/4` reads it from CI):
   this module checks what is recorded, and calls nothing.
+
+  ## The trust boundary, and `of/3`
+
+  `of/2` is the trust-boundary form. It checks what the check records against
+  the run, and calls nothing: whether the CI job `ci.job` is a job that could
+  have run this check's command is not recorded anywhere, so any first-attempt
+  success on the run's tree attests any passing check. A docs-lint job could
+  attest a `test` check.
+
+  `of/3` takes `opts[:ci_jobs]`: a map of a check's kind (`"compile"`,
+  `"test"`, `"probe"`, ...) to the CI job name or names that may attest a
+  check of that kind. The key `"*"` is the default for kinds it does not name.
+  With it, a check is attested only when its `ci.job` is one of the configured
+  names (and the recorded job passes the checks above); a kind with no
+  configured job is not attested at all. An absent (`nil`) `:ci_jobs` is
+  `of/2`. `AshAcceptance.MissionEvidence` requires this binding and calls
+  `of/3`; `AshAcceptance.AgentRun.Observe`'s `"attested" => true` stays on
+  `of/2` (their moduledocs say why).
   """
 
   alias AshAcceptance.AgentRun
@@ -61,16 +79,34 @@ defmodule AshAcceptance.AgentRun.Attestation do
   def environments, do: @environments
 
   @doc """
-  The attestation of `check` (a check of `run`), or why it has none.
+  The attestation of `check` (a check of `run`), or why it has none, on the
+  trust boundary: it does not bind the check's kind to the CI job that may
+  attest it. `of/3` does, when the host configures `:ci_jobs`.
 
       {:attested, %{"ci" => %{"run_id" => 9001, ...}, "tree" => ..., "environment" => "test"}}
       {:unattested, ["no CI job is recorded"]}
   """
   @spec of(AgentRun.t(), map()) :: {:attested, t()} | {:unattested, [String.t()]}
-  def of(%AgentRun{} = run, %{} = check) do
+  def of(%AgentRun{} = run, %{} = check), do: of(run, check, [])
+
+  @doc """
+  The attestation of `check`, with `opts[:ci_jobs]` binding a check's kind to
+  the CI job names that may attest it (`of/2` for the rules, this for the
+  binding).
+
+  `:ci_jobs` is a map of kind (`"compile"`, `"test"`, `"probe"`, ...) to a
+  job name or a non-empty list of names; `"*"` is the default for kinds not
+  named. A kind with no configured job is not attested (`"no configured CI
+  job may attest a <kind> check"`), and neither is a job whose name is not one
+  of the configured ones. A nil `:ci_jobs` is `of/2`.
+  """
+  @spec of(AgentRun.t(), map(), keyword()) ::
+          {:attested, t()} | {:unattested, [String.t()]}
+  def of(%AgentRun{} = run, %{} = check, opts) when is_list(opts) do
     c = AgentRun.stringify(check)
     env = c["environment"]
     tree = run_tree(run)
+    ci_jobs = Keyword.get(opts, :ci_jobs)
 
     {job, ci_reasons} = job(c["ci"])
 
@@ -84,7 +120,7 @@ defmodule AshAcceptance.AgentRun.Attestation do
             is_nil(env) && "no environment is recorded",
             (env != nil and env not in @environments) &&
               "its environment is not one of #{Enum.join(@environments, ", ")}"
-          ] ++ conclusion(job, c),
+          ] ++ binding(ci_jobs, job, c) ++ conclusion(job, c),
         &is_binary/1
       )
 
@@ -204,6 +240,53 @@ defmodule AshAcceptance.AgentRun.Attestation do
        do: exit != 0
 
   defp failed?(_check), do: false
+
+  # The host's binding of a check's kind to the CI jobs that may attest it.
+  # `nil` is the trust boundary (of/2); anything else is enforced, and an
+  # unusable map fails closed rather than silently unbinding.
+  defp binding(nil, _job, _c), do: []
+
+  defp binding(ci_jobs, %CiJob{} = job, c) when is_map(ci_jobs) do
+    kind = c["kind"]
+
+    case jobs_for(ci_jobs, kind) do
+      nil ->
+        ["no configured CI job may attest a #{kind_text(kind)} check"]
+
+      names ->
+        if job.job in names do
+          []
+        else
+          [
+            "its CI job #{inspect(job.job)} is not one of the configured jobs for a " <>
+              "#{kind_text(kind)} check (#{Enum.map_join(names, ", ", &inspect/1)})"
+          ]
+        end
+    end
+  end
+
+  defp binding(_ci_jobs, _job, _c),
+    do: ["the configured CI jobs are not a map of check kinds to job names"]
+
+  defp jobs_for(ci_jobs, kind) when is_binary(kind) do
+    Map.get_lazy(ci_jobs, kind, fn -> Map.get(ci_jobs, "*") end)
+    |> job_names()
+  end
+
+  defp jobs_for(ci_jobs, _kind), do: ci_jobs |> Map.get("*") |> job_names()
+
+  defp job_names(name) when is_binary(name) do
+    if String.trim(name) != "", do: [name]
+  end
+
+  defp job_names(names) when is_list(names) and names != [] do
+    if Enum.all?(names, &(is_binary(&1) and String.trim(&1) != "")), do: names
+  end
+
+  defp job_names(_other), do: nil
+
+  defp kind_text(kind) when is_binary(kind) and kind != "", do: kind
+  defp kind_text(kind), do: inspect(kind)
 
   defp run_tree(%AgentRun{tree: %{"id" => id}}) when is_binary(id), do: id
   defp run_tree(_run), do: nil

@@ -36,7 +36,21 @@ defmodule AshAcceptance.AgentRun.Observe do
   release (`AshAcceptance.AgentRun.Attestation`: the CI job that ran it, which
   tested the run's tree and concluded as the check did on its first attempt, and
   its environment class); one that is not reads `unknown`, so a criterion can demand
-  CI evidence rather than a check the host ran on its own. Path patterns are globs: `*` within a segment, `**` across segments.
+  CI evidence rather than a check the host ran on its own.
+
+  The job-name binding is **not** enforced here. `evaluate/4` is a pure
+  function of an observation and a run and takes no host configuration; an
+  observation has no channel for the host's configured `ci_jobs`, and adding
+  one would make every criterion carry a deployment fact. An
+  `"attested" => true` observation is therefore on `Attestation.of/2`'s
+  documented trust boundary: a first-attempt CI conclusion on the run's tree,
+  whatever the job's name. The binding is enforced where a mission's runs
+  become compliance evidence: `AshAcceptance.MissionEvidence` requires
+  `:ci_jobs` and attests every check with `Attestation.of/3`. A host that needs
+  a docs-lint job not to attest a `test` check reads its runs through a mission
+  producer, not an observation.
+
+  Path patterns are globs: `*` within a segment, `**` across segments.
 
   `args` values are compared as given, or with a matcher: `%{"$contains" => text}`
   (case-insensitive), `%{"$starts_with" => text}`, `%{"$in" => [...]}`,

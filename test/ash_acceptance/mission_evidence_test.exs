@@ -146,6 +146,70 @@ defmodule AshAcceptance.MissionEvidenceTest do
       assert "a check's environment must be one of test, staging, operated" in problems
     end
 
+    test "a configured job attests a check of its kind" do
+      r = run([attested()])
+
+      assert {:attested, %{"ci" => %{"job" => "test"}}} =
+               Attestation.of(r, hd(r.checks), ci_jobs: %{"test" => "test"})
+    end
+
+    test "another job's success does not attest the kind, and the reason says so" do
+      r = run([attested(%{"ci" => ci(%{"job" => "docs-lint"})})])
+
+      assert {:unattested, [reason]} =
+               Attestation.of(r, hd(r.checks), ci_jobs: %{"test" => "test"})
+
+      assert reason ==
+               ~s|its CI job "docs-lint" is not one of the configured jobs for a test check ("test")|
+
+      # of/2 is the trust boundary, unchanged: it still attests the job.
+      assert Attestation.attested?(r, hd(r.checks))
+    end
+
+    test "a kind with no configured job is not attested at all" do
+      r = run([attested(%{"kind" => "compile"})])
+
+      assert {:unattested, [reason]} =
+               Attestation.of(r, hd(r.checks), ci_jobs: %{"test" => "test"})
+
+      assert reason == "no configured CI job may attest a compile check"
+      assert Attestation.attested?(r, hd(r.checks))
+    end
+
+    test "a list-valued entry accepts any of its names and no other" do
+      r = run([attested(%{"ci" => ci(%{"job" => "unit"})})])
+
+      assert {:attested, _} =
+               Attestation.of(r, hd(r.checks), ci_jobs: %{"test" => ["test", "unit"]})
+
+      assert {:unattested, [reason]} =
+               Attestation.of(r, hd(r.checks), ci_jobs: %{"test" => ["test", "integration"]})
+
+      assert reason =~
+               ~s|is not one of the configured jobs for a test check ("test", "integration")|
+    end
+
+    test "the \"*\" entry binds the kinds the map does not name" do
+      r = run([attested(%{"kind" => "probe", "ci" => ci(%{"job" => "ci"})})])
+
+      assert {:attested, _} =
+               Attestation.of(r, hd(r.checks), ci_jobs: %{"*" => "ci"})
+
+      assert {:unattested, [reason]} =
+               Attestation.of(r, hd(r.checks), ci_jobs: %{"*" => "ci", "probe" => "probe"})
+
+      assert reason =~ ~s|is not one of the configured jobs for a probe check ("probe")|
+    end
+
+    test "an unusable ci_jobs map fails closed instead of unbinding" do
+      r = run([attested()])
+
+      assert {:unattested, [reason]} =
+               Attestation.of(r, hd(r.checks), ci_jobs: "test")
+
+      assert reason == "the configured CI jobs are not a map of check kinds to job names"
+    end
+
     test "the check's atom says how it is attested" do
       atom = Atoms.of(run([attested()]))["check.suite"]
 
@@ -190,7 +254,7 @@ defmodule AshAcceptance.MissionEvidenceTest do
     end
   end
 
-  defp producer(entries) do
+  defp producer(entries, ci_jobs \\ %{"test" => "test", "compile" => "compile"}) do
     name = Module.concat(__MODULE__, "P#{System.unique_integer([:positive])}")
 
     Module.create(
@@ -200,7 +264,8 @@ defmodule AshAcceptance.MissionEvidenceTest do
           mission: "release-notes",
           controls: ["CC8.1", "CC7.1"],
           runs:
-            {AshAcceptance.MissionEvidenceTest.Runs, :decided, [unquote(Macro.escape(entries))]}
+            {AshAcceptance.MissionEvidenceTest.Runs, :decided, [unquote(Macro.escape(entries))]},
+          ci_jobs: unquote(Macro.escape(ci_jobs))
       end,
       Macro.Env.location(__ENV__)
     )
@@ -299,6 +364,17 @@ defmodule AshAcceptance.MissionEvidenceTest do
       assert p.collect([]) == {:ok, []}
     end
 
+    test "a run is not counted when its check's job is not bound to its kind" do
+      docs = entry("docs", "met", [attested(%{"ci" => ci(%{"job" => "docs-lint"})})])
+
+      assert producer({:ok, [docs]}, %{"test" => "test"}).collect([]) == {:ok, []}
+
+      assert {:ok, [operated]} =
+               producer({:ok, [docs]}, %{"test" => "docs-lint"}).collect([])
+
+      assert [%{id: "docs", status: :pass}] = operated.checks
+    end
+
     test "fails closed on a malformed entry, a run listed twice, or a source that fails" do
       assert {:error, {:malformed_entry, %{verdict: "met"}}} =
                producer({:ok, [%{verdict: "met"}]}).collect([])
@@ -320,6 +396,49 @@ defmodule AshAcceptance.MissionEvidenceTest do
 
       assert_raise ArgumentError, ~r/:runs/, fn ->
         MissionEvidence.options!(mission: "m", controls: ["X"])
+      end
+    end
+
+    test "use requires :ci_jobs and refuses an unusable map or name" do
+      base = [mission: "m", controls: ["X"], runs: {M, :f, []}]
+
+      assert_raise ArgumentError, ~r/:ci_jobs/, fn -> MissionEvidence.options!(base) end
+
+      for bad <- [
+            %{},
+            %{"test" => ""},
+            %{"test" => []},
+            %{"test" => ["", "test"]},
+            %{"test" => :test},
+            %{"" => "test"},
+            "test",
+            []
+          ] do
+        assert_raise ArgumentError, ~r/:ci_jobs/, fn ->
+          MissionEvidence.options!(base ++ [ci_jobs: bad])
+        end
+      end
+
+      assert %{ci_jobs: %{"test" => ["test", "unit"], "*" => "ci"}} =
+               MissionEvidence.options!(
+                 base ++ [ci_jobs: %{"test" => ["test", "unit"], "*" => "ci"}]
+               )
+    end
+
+    test "a module using MissionEvidence without :ci_jobs does not compile" do
+      name = Module.concat(__MODULE__, "NoJobs#{System.unique_integer([:positive])}")
+
+      assert_raise ArgumentError, ~r/:ci_jobs/, fn ->
+        Module.create(
+          name,
+          quote do
+            use AshAcceptance.MissionEvidence,
+              mission: "m",
+              controls: ["X"],
+              runs: {AshAcceptance.MissionEvidenceTest.Runs, :decided, []}
+          end,
+          Macro.Env.location(__ENV__)
+        )
       end
     end
   end

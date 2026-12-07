@@ -7,11 +7,13 @@ defmodule AshAcceptance.Candidate do
   band table). A person reviews it and two sign it (`AshAcceptance.Certification`);
   nothing here changes it.
 
-  `atoms` holds every atom a criterion's `evidence` names, as
-  `AshAcceptance.Evidence.Atom.to_json/1` gives it: its address, kind, text,
-  value, figure (file and `file_sha256`) and digest. It is what a reviewer reads
-  as the cited evidence, and what a certification statement's evidence digests
-  are checked against.
+  `atoms` holds every atom a criterion's `evidence` names and every atom a
+  stage-3 decision judged, as `AshAcceptance.Evidence.Atom.to_json/1` gives it:
+  its address, kind, text, value, figure (file and `file_sha256`) and digest. It
+  is what a reviewer reads as the cited evidence, what a certification
+  statement's evidence digests are checked against, and what a host's ledger
+  import checks each decision row against, so no decision is bound by shape
+  alone.
 
   It is read-only: built once, at the end of a compile that finished, with
   `complete: true` and its `digest`, the SHA-256 of its canonical JSON without

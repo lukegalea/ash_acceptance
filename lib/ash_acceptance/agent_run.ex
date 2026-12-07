@@ -31,7 +31,7 @@ defmodule AshAcceptance.AgentRun do
   | `invocations` | every effectful call it requested: `target`, `args`, `approval_mode`, `status` |
   | `records` | the records it wrote: `resource`, `id`, `action` |
   | `refs` | the references its tools returned (what an answer may cite) |
-  | `checks` | code checks a host ran on its result, outside the agent's tools: `id`, `kind` (`compile`, `test`, `probe`), `command`, `exit`, `output`, `counts` |
+  | `checks` | code checks a host ran on its result, outside the agent's tools: `id`, `kind` (`compile`, `test`, `probe`), `command`, `exit`, `output`, `counts`, and its attestation: `ci` (the CI job that ran it, as `AshJourneys.CiJob` records one) and `environment` (`test`, `staging` or `operated`) (`AshAcceptance.AgentRun.Attestation`) |
   | `changes` | the files it changed: `path`, `op` |
 
   **Absent is not empty.** A field the host did not record is `nil`, and an
@@ -42,6 +42,7 @@ defmodule AshAcceptance.AgentRun do
   digest in a candidate.
   """
 
+  alias AshAcceptance.AgentRun.Attestation
   alias AshAcceptance.Evidence.Atom, as: EvAtom
 
   @statuses ~w(completed failed cancelled blocked waiting running queued)
@@ -172,6 +173,8 @@ defmodule AshAcceptance.AgentRun do
           n > 1,
           do: "check ids must be unique (#{inspect(id)} appears #{n} times)"
     )
+    |> Kernel.++(for %{} = c <- run.checks || [], do: Attestation.problems(c))
+    |> List.flatten()
     |> Kernel.++(
       for %{} = c <- run.changes || [],
           not is_binary(c["path"]),

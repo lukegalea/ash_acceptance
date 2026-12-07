@@ -23,16 +23,34 @@ defmodule AshAcceptance.AgentRun.Observe do
   | `proposal` | a call proposed a change of `kind` (`false`: none did) | `kind` |
   | `calls_accepted` | every call it made was accepted | |
   | `process_transition` | not measured yet: always `unknown` | |
-  | `compile` | the compile check exited 0, with at most `max_warnings` warnings (default 0, when counted) | `check` |
-  | `test` | the test check exited 0, with no failure and at least `min_tests` tests | `check`, `min_tests` |
-  | `probe` | the probe exited `exit` (default 0), its output including `output_includes` | `check`, `exit`, `output_includes` |
+  | `compile` | the compile check exited 0, with at most `max_warnings` warnings (default 0, when counted) | `check`, `attested` |
+  | `test` | the test check exited 0, with no failure and at least `min_tests` tests | `check`, `min_tests`, `attested` |
+  | `probe` | the probe exited `exit` (default 0), its output including `output_includes` | `check`, `exit`, `output_includes`, `attested` |
   | `locator` | its answer includes every `expected` text, or matches `matches` | `expected` or `matches` |
   | `footprint` | every changed path is under `within`, none under `never`, at most `max_files` | `within`, `never`, `max_files` |
 
   A tool is named by `target` (a governed action's target) or by the name the
   model called it; either matches. `compile`, `test` and `probe` read the run's
   `checks` of that kind, or the one whose id is `check`; every one read must
-  hold. Path patterns are globs: `*` within a segment, `**` across segments.
+  hold. With `"attested" => true`, each check read must also be attested to a
+  release (`AshAcceptance.AgentRun.Attestation`: the CI job that ran it, which
+  tested the run's tree and concluded as the check did on its first attempt, and
+  its environment class); one that is not reads `unknown`, so a criterion can demand
+  CI evidence rather than a check the host ran on its own.
+
+  The job-name binding is **not** enforced here. `evaluate/4` is a pure
+  function of an observation and a run and takes no host configuration; an
+  observation has no channel for the host's configured `ci_jobs`, and adding
+  one would make every criterion carry a deployment fact. An
+  `"attested" => true` observation is therefore on `Attestation.of/2`'s
+  documented trust boundary: a first-attempt CI conclusion on the run's tree,
+  whatever the job's name. The binding is enforced where a mission's runs
+  become compliance evidence: `AshAcceptance.MissionEvidence` requires
+  `:ci_jobs` and attests every check with `Attestation.of/3`. A host that needs
+  a docs-lint job not to attest a `test` check reads its runs through a mission
+  producer, not an observation.
+
+  Path patterns are globs: `*` within a segment, `**` across segments.
 
   `args` values are compared as given, or with a matcher: `%{"$contains" => text}`
   (case-insensitive), `%{"$starts_with" => text}`, `%{"$in" => [...]}`,
@@ -45,6 +63,7 @@ defmodule AshAcceptance.AgentRun.Observe do
 
   alias AshAcceptance.AgentRun
   alias AshAcceptance.AgentRun.Atoms
+  alias AshAcceptance.AgentRun.Attestation
   alias AshAcceptance.Evidence.Fact
 
   @vocabulary ~w(tool_called tool_not_called args_match prohibited_effect approval_requested
@@ -77,6 +96,9 @@ defmodule AshAcceptance.AgentRun.Observe do
       true ->
         [
           (type in @needs_target and blank?(o["target"])) && "#{type} needs a target",
+          (type in ~w(compile test probe) and
+             not (is_nil(o["attested"]) or is_boolean(o["attested"]))) &&
+            "attested must be true or false",
           missing(type, o)
         ]
         |> Enum.filter(&is_binary/1)
@@ -363,7 +385,7 @@ defmodule AshAcceptance.AgentRun.Observe do
         {:unknown, "no #{kind} check#{if o["check"], do: " #{o["check"]}"} was recorded", ["run"]}
 
       checks ->
-        results = Enum.map(checks, &check(kind, o, &1))
+        results = Enum.map(checks, &attested(o, run, &1, check(kind, o, &1)))
 
         case Enum.find(results, &(elem(&1, 0) == :out)) ||
                Enum.find(results, &(elem(&1, 0) == :unknown)) do
@@ -525,6 +547,20 @@ defmodule AshAcceptance.AgentRun.Observe do
     do: {"tool_call", indexed(run.tool_calls, &tool?(&1, [t]))}
 
   defp calls_of(run, t), do: {"invocation", indexed(run.invocations, &(&1["target"] == t))}
+
+  # With `"attested" => true`, a check that held but is not attested to a release is
+  # unknown: it held where the host ran it, which is not what the criterion asks.
+  defp attested(%{"attested" => true}, run, c, {:in, reason, keys}) do
+    case Attestation.of(run, c) do
+      {:attested, _} ->
+        {:in, reason, keys}
+
+      {:unattested, why} ->
+        {:unknown, "#{reason}, but it is not attested: #{Enum.join(why, "; ")}", keys}
+    end
+  end
+
+  defp attested(_o, _run, _c, result), do: result
 
   defp checks(%{checks: nil}, _kind, _id), do: :unrecorded
   defp checks(run, _kind, id) when is_binary(id), do: Enum.filter(run.checks, &(&1["id"] == id))

@@ -258,6 +258,24 @@ defmodule AshAcceptance.MissionEvidenceTest do
       assert [%{id: "r3", status: :pass}] = staging.checks
     end
 
+    test "collected_at is the latest decided_at, across a month boundary" do
+      # Term order compares :day before :year, so 31 January sorts after 1 February.
+      january = ~U[2026-01-31 23:00:00.000000Z]
+      february = ~U[2026-02-01 00:00:00.000000Z]
+
+      p =
+        producer(
+          {:ok,
+           [
+             entry("r1", "met", [attested()], at: january),
+             entry("r2", "met", [attested()], at: february)
+           ]}
+        )
+
+      assert {:ok, [operated]} = p.collect(org: "o")
+      assert operated.collected_at == february
+    end
+
     test "a run that is not attested, or that a person has not decided, is left out" do
       p =
         producer(

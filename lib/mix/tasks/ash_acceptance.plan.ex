@@ -1,13 +1,13 @@
 defmodule Mix.Tasks.AshAcceptance.Plan do
-  @shortdoc "Reports, or checks, which journey steps can evidence each acceptance criterion"
+  @shortdoc "Reports journey and host-check plans for acceptance criteria"
   @moduledoc """
   `mix ash_acceptance.plan [--check] [--json PATH]`
 
   Matches every criterion of the specs in `config :ash_acceptance, specs: [...]`
   against the journeys in `config :ash_journeys, journeys: [...]`, statically:
-  no browser, no run (`AshAcceptance.Plan`). It prints one line per criterion,
-  `reachable`, `partial`, `unreachable`, `attested` or `retired`, with its
-  candidate steps or what is missing.
+  no browser, no run (`AshAcceptance.Plan`). It prints `reachable`, `partial`,
+  `unreachable`, `attested`, `check` or `retired`, with candidate steps or what
+  is missing.
 
     * `--json PATH` also writes the report as JSON (`-` for standard output
       instead of the lines). It is the to-do list of criteria no journey can yet

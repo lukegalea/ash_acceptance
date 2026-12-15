@@ -8,6 +8,7 @@ spark_locals_without_parens = [
   attributes: 1,
   cell: 0,
   cell: 1,
+  check: 1,
   column: 1,
   count: 1,
   criterion: 1,
@@ -34,6 +35,7 @@ spark_locals_without_parens = [
   observe: 1,
   observe: 2,
   of: 1,
+  procedure: 1,
   question: 1,
   record: 1,
   record: 2,
@@ -65,7 +67,7 @@ spark_locals_without_parens = [
 ]
 
 [
-  import_deps: [:ash_a2ui, :ash_journeys, :spark],
+  import_deps: [:ash_a2ui, :ash_journeys, :ash_paper, :spark],
   inputs: ["{mix,.formatter}.exs", "{config,lib,test}/**/*.{ex,exs}"],
   locals_without_parens: spark_locals_without_parens,
   export: [locals_without_parens: spark_locals_without_parens]

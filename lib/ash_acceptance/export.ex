@@ -4,9 +4,10 @@ defmodule AshAcceptance.Export do
   tooling that reads that format keeps working while the DSL is the source.
 
   One file per item, criteria sorted by id, each with `id`, `given`, `when`,
-  `then`, `verify`, `risk` and `test`, plus `status: retired` and
-  `retired_reason` for a retired one. It carries no journey name: which journeys
-  evidence a criterion is computed (`AshAcceptance.Plan`), never declared.
+  `then`, `verify`, `risk` and `test`, plus optional `procedure` and `not_met`.
+  Retired criteria also have `status: retired` and `retired_reason`. It carries
+  no journey name: which journeys evidence a criterion is computed
+  (`AshAcceptance.Plan`), never declared.
 
     * `verify` is `manual` for a criterion only attested, `eval` for one with a
       `judged` observation, and `e2e` otherwise;
@@ -45,6 +46,8 @@ defmodule AshAcceptance.Export do
   end
 
   defp criterion(%{ir: ir, retired: retired}) do
+    check = ir["check"]
+
     fields =
       [
         {"id", ir["id"]},
@@ -53,8 +56,11 @@ defmodule AshAcceptance.Export do
         {"then", ir["wording"]["then"]},
         {"verify", verify(ir)},
         {"risk", ir["risk"]},
-        {"test", "ash_acceptance:" <> ir["id"]}
-      ] ++ if(retired, do: [{"status", "retired"}, {"retired_reason", retired}], else: [])
+        {"test", (check && check["test"]) || "ash_acceptance:" <> ir["id"]}
+      ] ++
+        if(ir["procedure"] in [nil, []], do: [], else: [{"procedure", ir["procedure"]}]) ++
+        if(is_binary(ir["not_met"]), do: [{"not_met", ir["not_met"]}], else: []) ++
+        if(retired, do: [{"status", "retired"}, {"retired_reason", retired}], else: [])
 
     fields
     |> Enum.with_index()
@@ -65,6 +71,7 @@ defmodule AshAcceptance.Export do
 
   @doc "The verification level of a criterion's IR (see the moduledoc)."
   @spec verify(map()) :: String.t()
+  def verify(%{"check" => %{"suite" => suite}}), do: suite
   def verify(%{"observe" => []}), do: "manual"
 
   def verify(%{"observe" => blocks}) do

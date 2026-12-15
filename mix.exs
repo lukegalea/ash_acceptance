@@ -45,6 +45,11 @@ defmodule AshAcceptance.MixProject do
       # Tests declare A2UI surfaces, so the vocabulary checks read real manifests
       # (listed for :dev too, so the formatter can import its DSL).
       {:ash_a2ui, github: "lukegalea/ash_a2ui", only: [:dev, :test]},
+      # Optional. Ceremony packets render a read-back-verified PDF when the host installs ash_paper.
+      {:ash_paper,
+       github: "lukegalea/ash_paper",
+       ref: "aceece6fbad97ef1e24593efd763b8696e71ee59",
+       optional: true},
       {:ex_doc, "~> 0.38", only: :dev, runtime: false},
       {:sourceror, "~> 1.7", only: [:dev, :test], runtime: false}
     ]

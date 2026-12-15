@@ -81,6 +81,9 @@ end
 | `locale` | The locale(s) it holds in; by default its item's. |
 | `across stacks:` | Evidence must come from runs on every stack named. |
 | `observe` | Observations on the screen `act` leaves the persona on, or `observe after: [...]` further interactions. `observe fixture: {...}` adds a fixture the block needs. |
+| `check suite: :unit, test: "test/foo_test.exs::case name"` | A host test or CI result recorded by `AshAcceptance.ExUnitFormatter`; the plan reports `check`, not a journey. |
+| `procedure ["Open …", "Choose …"]` | Human reproduction steps included in the packet and bound into the criterion hash. |
+| `not_met "…"` | What current evidence does not establish. Included in the criterion hash, generated YAML and both packet formats; it never changes the verdict. |
 | `deterministic true` | Decided by its deterministic observations alone: no `judged` observation, no judged contradiction search, and no judge needed to compile it. |
 | `attested by:` | A person's signed attestation is the evidence. |
 | `retired "reason"` | It no longer counts. Its id stays in the lock for good. |
@@ -88,11 +91,13 @@ end
 Observations: `rows` (a table's rows, of a fixture, how many), `cell` (a fixture's
 cell `equals`, `includes` or `matches`), `text` (a row's or the screen's text
 `includes`, `includes_all`, `excludes`), `untranslated :none`, `lands_on`,
-`record` (a fixture's attributes), `request` (the step sent a request and it was
-answered), `served` (the app's backend handled it) and `visible` (a bound record
-became visible to the step's app within a bound), all deterministic; and
-`judged`, a `question` answered over recorded evidence with a written reason,
-never a deterministic fact.
+`record` (a fixture's attributes), `request` (the browser sent a request; optional
+`within:` bounds its captured duration), `served` (the backend handled the request;
+optional `within:` bounds the recorded server-span duration), `acknowledged`
+(`within:` bounds the browser's first feedback from action dispatch), and `visible`
+(a bound record became visible to the step's app within a bound), all deterministic;
+and `judged`, a question answered over recorded evidence with a written reason.
+Missing timing is `unknown`; a request over its bound is `out`.
 Inside `observe`, `t(msgid)` names a gettext msgid and `fixture(key, attribute)`
 an attribute of a named fixture.
 
@@ -186,9 +191,9 @@ criterion's locales and stacks.
 
 Each criterion is `reachable`, `partial` (some locale or stack has no candidate,
 each listed), `unreachable` (no candidate; the report names the dimension where
-they ran out), `attested` or `retired`. `--check` fails on `unreachable` and
-`partial`. `--json` writes the report as JSON: the list of criteria no journey
-can yet evidence.
+they ran out), `check` (evidenced by a host verification result), `attested` or
+`retired`. `--check` fails on `unreachable` and `partial`; it never marks a host
+check as journey coverage.
 
 Only journeys whose purposes include `:acceptance` may evidence a criterion
 (`AshAcceptance.Journeys`, reading `AshJourneys.Purpose`); a journey that declares
@@ -217,7 +222,7 @@ mix ash_acceptance.export --sdlc [--check] [--dir DIR]
 ```
 
 Writes `.sdlc/acceptance/<ITEM>.yaml` (`item`, and per criterion `id`, `given`,
-`when`, `then`, `verify`, `risk`, `test`) from the criteria, byte-stable, so tools
+`when`, `then`, `verify`, `risk`, `test`, and `procedure` when declared) from the criteria, byte-stable, so tools
 reading that format keep working while the DSL is the source. It names no
 journey. `--check` fails when a file differs.
 
@@ -236,10 +241,23 @@ AshAcceptance.Compile.run(declared, journeys, runs,
   tree: %{commit: commit_sha, id: tree_sha},
   judge: AshAcceptance.Judge.load!(),
   world: MyApp.Acceptance.EvidenceWorld,
+  checks: AshAcceptance.Checks.load!("_build/test/acceptance-checks.json"),
   attestations: %{"OFF-1/AC-4" => %{"by" => "qa"}}
 )
 #=> {:ok, %AshAcceptance.Candidate{}} | {:error, %AshAcceptance.Judge.Stop{}}
 ```
+
+For host tests, register `AshAcceptance.ExUnitFormatter` beside `ExUnit.CLIFormatter`
+when `ASH_ACCEPTANCE_CHECKS_OUT` names the result file, and set
+`ASH_ACCEPTANCE_SUITE` (`unit`, `integration`, etc.). Results include only the
+test file/name, `ac` tag, suite and status—never assertion output. A failed tagged
+test is `not_met`; a missing or skipped result is `insufficient`.
+
+Host-check criteria are compiled deterministically from the matching recorded
+test results. A failed result is `not_met`; a missing or skipped result is
+`insufficient`. Journey criteria continue through the evidence and judge stages
+below; a check result never substitutes for a journey observation.
+
 
 1. **Collect** (`AshAcceptance.Evidence.Collect`). Only runs that are evidence
    count: captured, of this tree, clean, a first attempt with no flaky step,
@@ -248,15 +266,16 @@ AshAcceptance.Compile.run(declared, journeys, runs,
    addressed atoms (`AshAcceptance.Evidence.Atom`: run, journey, locale,
    attempt, step, key), each with a digest.
 2. **Facts** (`AshAcceptance.Compile.facts/4`, pure). `rows`, `cell`, `text`,
-   `untranslated`, `lands_on` and `record` are evaluated over the step each
-   block reads, into ash_rules facts `in`, `out` or `unknown`
-   (`AshAcceptance.Evidence.Observe`; `AshAcceptance.Rules` partitions them
-   with ash_rules when it is a dependency). A row absent from a snapshot that
-   may be paginated is `unknown`, not `out`. `untranslated` compares what a
-   reader hears with the gettext catalogs' msgids, not a model. It is also
-   evaluated on every other evidence step of the criterion's surfaces in its
-   locales: a run of any journey that shows untranslated text there
-   contradicts the criterion. The same runs give the same facts, byte for byte.
+   `untranslated`, `lands_on`, `record`, `request`, `served`, `acknowledged` and
+   `visible` are evaluated over the step each block reads, into ash_rules facts
+   `in`, `out` or `unknown` (`AshAcceptance.Evidence.Observe`;
+   `AshAcceptance.Rules` partitions them with ash_rules when it is a dependency).
+   A `request` or `served` with `within:` compares only a duration the browser or
+   backend recorded; `acknowledged within:` compares the runner's `ack_ms` from
+   action dispatch to the first visible feedback. Missing timing is `unknown`,
+   never a pass. A row absent from a snapshot that may be paginated is `unknown`,
+   not `out`. `untranslated` compares what a reader hears with gettext catalogs'
+   msgids, not a model. The same evidence gives the same facts, byte for byte.
 3. **Judge** (`AshAcceptance.Cascade`). These are asked over the atoms that
    stage 0 matched by locale and step, never by a model:
    * each `judged` observation, per locale;
@@ -264,10 +283,10 @@ AshAcceptance.Compile.run(declared, journeys, runs,
      criterion;
    * each prose criterion no attestation settles.
 
-   A compile in which nothing is asked of the judge (every observed criterion
-   is `deterministic`, retired, attested or unreachable, and every prose one is
-   attested) neither loads nor readies one: `judge:` may be `nil`, and the
-   candidate's versions name no judge.
+  A compile in which nothing is asked of the judge (every observed criterion is
+  deterministic, retired, attested, a host check or unreachable, and every prose
+  one is attested) neither loads nor readies one: `judge:` may be `nil`, and the
+  candidate's `versions` name no judge.
 
    The judge runs recall (BM25 fused with embeddings), then rerank, then a
    decision per atom (text only, used only to drop what is irrelevant at 0.85 or
@@ -514,6 +533,40 @@ CI runs every test with stubbed components. A live smoke test of the Splash
 adapter is tagged `:live` and is excluded by default. Run it by hand, with the
 endpoint's environment variables set:
 `mix test --only live test/live`.
+
+
+## Ceremony packet and tamper evidence
+
+`mix ash_acceptance.packet --candidate candidate.json --runs journey-runs --out packet --pdf`
+writes `candidate.json`, a self-contained `packet.html`, a content-addressed
+`packet.json` manifest, and—when the host installs optional `ash_paper` and
+configures `:packet_theme`—a read-back-verified `packet.pdf`. The HTML includes
+every criterion, its verdict/reasons and procedure, the candidate's first-attempt
+runs, inline screenshots, and trace links when a host configures `:trace_url`.
+Missing candidate runs or changed figure bytes refuse the packet; they are never
+silently omitted.
+
+Before appending, the host must verify the statement against its persisted
+certification with `AshAcceptance.Certification.verify_statement/3` and verify
+the GitHub artifact attestation for the packet. The chain task checks the
+statement's shape and content links; it cannot authenticate approver identities
+or GitHub signatures on its own.
+
+```
+mix ash_acceptance.chain --append priv/acceptance/chain.json \
+  --statement statement.json --packet packet/packet.json
+mix ash_acceptance.chain --verify priv/acceptance/chain.json
+```
+
+Start a new chain with `{"format": 1, "head": null, "entries": []}`. The chain
+links the in-toto statement and HTML/PDF/manifest digests. It is tamper-evident
+only when its head is anchored independently: commit `chain.json` through
+protected Git history and publish the packet with GitHub artifact attestation.
+Do not treat an unanchored chain file as tamper-proof.
+
+The HTML packet is the review surface; the deterministic PDF is the record. A
+host registers the packet schema/layout in `config :ash_paper` and includes them
+in `mix paper.lock --check`.
 
 ## Install
 

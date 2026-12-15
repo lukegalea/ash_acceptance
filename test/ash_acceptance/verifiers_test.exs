@@ -292,7 +292,7 @@ defmodule AshAcceptance.VerifiersTest do
     test "a criterion with neither observe nor attested is refused" do
       assert_refused(
         criterion("as :tenant_admin\nact open: :people"),
-        "neither `observe` nor `attested`"
+        "none of `observe`, `check` or `attested`"
       )
     end
 

@@ -7,8 +7,7 @@ defmodule AshAcceptance.Transformers.CheckCriteria do
       with a letter), or declared twice;
     * a criterion id that is not `"<item>/AC-<n>"` for an item this module declares,
       or that two criteria share;
-    * a criterion with neither `observe` nor `attested`;
-    * an observed criterion with no `as` or no `act`;
+    * a criterion with none, or more than one, of `observe`, `check` and `attested`;
     * an `act`, or an `observe after:` entry, that is not an interaction kind
       ash_journeys knows (`AshAcceptance.Vocabulary.interaction_kinds/0`), or an
       `act` naming other than exactly one;
@@ -117,6 +116,7 @@ defmodule AshAcceptance.Transformers.CheckCriteria do
     [
       id(c, item_ids),
       evidenced(c),
+      check(c),
       deterministic(c),
       matched(c),
       act(c, kinds),
@@ -141,10 +141,23 @@ defmodule AshAcceptance.Transformers.CheckCriteria do
     end
   end
 
-  defp evidenced(%Criterion{observe: [], attested: nil}),
-    do: ["it has neither `observe` nor `attested`, so nothing could ever evidence it"]
+  defp evidenced(%Criterion{} = c) do
+    modes = Enum.count([c.observe != [], not is_nil(c.check), not is_nil(c.attested)], & &1)
 
-  defp evidenced(_criterion), do: []
+    case modes do
+      0 -> ["it has none of `observe`, `check` or `attested`, so nothing could ever evidence it"]
+      1 -> []
+      _ -> ["it must choose exactly one of `observe`, `check` or `attested`"]
+    end
+  end
+
+  defp check(%Criterion{check: nil}), do: []
+
+  defp check(%Criterion{check: check}) do
+    if is_binary(check[:test]) and String.trim(check[:test]) == "",
+      do: ["a host check's `test:` reference cannot be blank"],
+      else: []
+  end
 
   defp deterministic(%Criterion{deterministic: true, observe: []}),
     do: ["it is deterministic, so it needs `observe`: its observations are what decide it"]
@@ -247,6 +260,11 @@ defmodule AshAcceptance.Transformers.CheckCriteria do
     end
   end
 
+  defp shape(%Observation{kind: :acknowledged, within: within})
+       when is_integer(within) and within > 0,
+       do: []
+
+  defp shape(%Observation{kind: :acknowledged}), do: ["needs a positive within: threshold"]
   defp shape(_observation), do: []
 
   # Every fixture an observation names: in `of`, `row`, a record, a text row, or a

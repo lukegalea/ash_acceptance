@@ -118,6 +118,39 @@ defmodule AshAcceptance.IrTest do
     assert {_ir, ^hash} = compiled(criterion("deterministic false\n" <> @blocks))
   end
 
+  test "acknowledgement observations retain their deterministic threshold" do
+    {ir, _hash} =
+      compiled(
+        criterion("""
+        as :tenant_admin
+        given fixtures: [{:user, :admin}, {:user, "dana"}]
+        act row_action: {:people, "people.deactivate"}
+
+        observe do
+          acknowledged within: 100
+        end
+        """)
+      )
+
+    assert ir["observe"] == [
+             %{
+               "after" => [],
+               "fixture" => nil,
+               "observations" => [%{"type" => "acknowledged", "within" => 100}]
+             }
+           ]
+  end
+
+  test "a coverage limitation is hashed only when declared" do
+    {_ir, original} = compiled(criterion(@blocks))
+
+    {with_limitation, limited} =
+      compiled(criterion("not_met \"the journey opens by URL, not from the hub\"\n" <> @blocks))
+
+    assert with_limitation["not_met"] == "the journey opens by URL, not from the hub"
+    refute limited == original
+  end
+
   test "locales come from the item unless the criterion names its own" do
     {ir, _hash} = compiled(criterion(@blocks))
     assert ir["locales"] == ["en"]

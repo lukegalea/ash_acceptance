@@ -33,6 +33,7 @@ defmodule AshAcceptance.PlanTest do
              "partial" => 0,
              "unreachable" => 0,
              "attested" => 1,
+             "check" => 0,
              "retired" => 0
            }
 

@@ -1,0 +1,167 @@
+defmodule Mix.Tasks.AshAcceptanceCertifyTest do
+  @moduledoc "The certify task: compiles into --out, and refuses with why."
+
+  # The task reads the application environment and the working directory.
+  use ExUnit.Case, async: false
+
+  import AshAcceptance.Test.Evidence
+
+  alias AshAcceptance.Test.{RunDirs, StubJudge}
+
+  setup do
+    root =
+      Path.join(
+        System.tmp_dir!(),
+        "ash_acceptance_certify_task_#{System.unique_integer([:positive])}"
+      )
+
+    File.mkdir_p!(root)
+
+    previous = Application.get_env(:ash_acceptance, :judge)
+    Application.put_env(:ash_acceptance, :judge, StubJudge.config())
+    Mix.shell(Mix.Shell.Process)
+    cwd = File.cwd!()
+    File.cd!(root)
+
+    on_exit(fn ->
+      File.cd!(cwd)
+      Mix.shell(Mix.Shell.IO)
+      restore(previous)
+      File.rm_rf!(root)
+    end)
+
+    %{root: root, runs: Path.join(root, "journey-runs"), out: Path.join(root, "certified")}
+  end
+
+  defp restore(nil), do: Application.delete_env(:ash_acceptance, :judge)
+  defp restore(judge), do: Application.put_env(:ash_acceptance, :judge, judge)
+
+  defp output do
+    lines = collect([])
+
+    if lines == [], do: flunk("the task printed nothing"), else: Enum.join(lines, "\n")
+  end
+
+  defp collect(acc) do
+    receive do
+      {:mix_shell, :info, [message]} -> collect(acc ++ [message])
+    after
+      0 -> acc
+    end
+  end
+
+  defp args(runs, out),
+    do: [
+      runs,
+      "--out",
+      out,
+      "--commit",
+      tree().commit,
+      "--tree-id",
+      tree().id,
+      "--specs",
+      "AshAcceptance.Test.OffboardingSpec",
+      "--journeys",
+      "AshAcceptance.Test.Journeys"
+    ]
+
+  defp kept_run_dir(out, locale),
+    do: Path.join([out, "runs", "ci-1", "revoke_a_leavers_access", locale])
+
+  test "compiles into --out and prints what it wrote", %{runs: runs, out: out} do
+    RunDirs.write(runs, revoke("en"))
+    RunDirs.write(runs, revoke("fr"))
+
+    Mix.Task.rerun("ash_acceptance.certify", args(runs, out))
+
+    # The task prints its summary and what it wrote as one joined line.
+    printed = output()
+    assert printed =~ "1 met, 2 insufficient, 1 review for commit"
+    assert printed =~ "wrote candidate.json, ledger.jsonl and 2 runs in #{out}"
+    assert File.exists?(Path.join(out, "candidate.json"))
+    assert File.exists?(Path.join(out, "ledger.jsonl"))
+    assert File.exists?(kept_run_dir(out, "en"))
+    assert File.exists?(kept_run_dir(out, "fr"))
+  end
+
+  test "a run of another tree is printed as excluded and not kept", %{runs: runs, out: out} do
+    RunDirs.write(runs, revoke("en"))
+
+    RunDirs.write(
+      runs,
+      revoke("fr",
+        tree: %{commit: String.duplicate("c", 40), id: String.duplicate("d", 40), clean: true}
+      )
+    )
+
+    Mix.Task.rerun("ash_acceptance.certify", args(runs, out))
+
+    assert output() =~ "excluded ci-1 revoke_a_leavers_access (fr): unknown_tree, other_tree"
+    refute File.exists?(kept_run_dir(out, "fr"))
+  end
+
+  test "a manifest that does not read exits non-zero, naming the directory", %{
+    runs: runs,
+    out: out
+  } do
+    broken = Path.join([runs, "broken", "revoke_a_leavers_access", "en"])
+    File.mkdir_p!(broken)
+    File.write!(Path.join(broken, "manifest.json"), "{not json")
+
+    error =
+      assert_raise Mix.Error, fn -> Mix.Task.rerun("ash_acceptance.certify", args(runs, out)) end
+
+    assert Exception.message(error) =~ "run manifests that do not read"
+    assert Exception.message(error) =~ "broken"
+    refute File.exists?(out)
+  end
+
+  test "an unavailable judge exits non-zero with the stop", %{runs: runs, out: out} do
+    RunDirs.write(runs, revoke("en"))
+    Application.put_env(:ash_acceptance, :judge, nil)
+
+    error =
+      assert_raise Mix.Error, fn -> Mix.Task.rerun("ash_acceptance.certify", args(runs, out)) end
+
+    assert Exception.message(error) =~ "JUDGE_UNAVAILABLE stage=config reason=not_configured"
+  end
+
+  test "--checks loads the host-check results, and a file that does not read exits non-zero",
+       %{root: root, runs: runs, out: out} do
+    RunDirs.write(runs, revoke("en"))
+    checks = Path.join(root, "checks.json")
+    File.write!(checks, Jason.encode!(%{"format" => 1, "checks" => []}))
+
+    Mix.Task.rerun("ash_acceptance.certify", args(runs, out) ++ ["--checks", checks])
+    assert output() =~ "wrote candidate.json, ledger.jsonl"
+
+    # The checks file is read before anything is written, so the second run is
+    # refused for the file, not for the output the first run left behind.
+    File.write!(checks, "{bad")
+
+    error =
+      assert_raise Mix.Error, fn ->
+        Mix.Task.rerun("ash_acceptance.certify", args(runs, out) ++ ["--checks", checks])
+      end
+
+    assert Exception.message(error) =~ "the checks file does not read"
+  end
+
+  test "missing --out, or a leftover argument, is a usage error", %{runs: runs, out: out} do
+    RunDirs.write(runs, revoke("en"))
+
+    assert_raise Mix.Error, ~r/usage: mix ash_acceptance.certify/, fn ->
+      Mix.Task.rerun("ash_acceptance.certify", [
+        runs,
+        "--commit",
+        tree().commit,
+        "--tree-id",
+        tree().id
+      ])
+    end
+
+    assert_raise Mix.Error, ~r/usage: mix ash_acceptance.certify/, fn ->
+      Mix.Task.rerun("ash_acceptance.certify", args(runs, out) ++ ["extra"])
+    end
+  end
+end

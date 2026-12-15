@@ -47,7 +47,7 @@ defmodule Mix.Tasks.AshAcceptanceTasksTest do
     test "--check passes when every observed criterion is reachable, and writes the JSON report",
          %{root: root} do
       Mix.Task.rerun("ash_acceptance.plan", ["--check", "--json", "plan.json"])
-      assert output() =~ "3 reachable, 0 partial, 0 unreachable, 1 attested"
+      assert output() =~ "3 reachable, 0 partial, 0 unreachable, 0 check, 1 attested, 0 retired"
       report = root |> Path.join("plan.json") |> File.read!() |> Jason.decode!()
       assert report["summary"]["reachable"] == 3
     end
@@ -152,6 +152,115 @@ defmodule Mix.Tasks.AshAcceptanceTasksTest do
 
       assert Exception.message(error) =~ "out of date"
     end
+  end
+
+  test "packet verification requires a certified chain head" do
+    File.write!("chain.json", Jason.encode!(%{"format" => 1, "head" => nil, "entries" => []}))
+
+    Mix.Task.rerun("ash_acceptance.chain", ["--verify", "chain.json"])
+    assert output() =~ "0 entries verified; head empty"
+
+    error =
+      assert_raise Mix.Error, fn ->
+        Mix.Task.rerun("ash_acceptance.chain", [
+          "--verify",
+          "chain.json",
+          "--packet",
+          "packet.json"
+        ])
+      end
+
+    assert Exception.message(error) =~
+             "packet verification requires a non-empty certification chain"
+  end
+
+  test "packet verification binds candidate and artifact bytes to the chain head" do
+    {:ok, declared} = AshAcceptance.Specs.declared([AshAcceptance.Test.CheckSpec])
+    commit = String.duplicate("a", 40)
+    tree = String.duplicate("b", 40)
+
+    {:ok, candidate} =
+      AshAcceptance.Compile.run(declared, %{}, [],
+        tree: %{commit: commit, id: tree},
+        checks: [%{"id" => "CHECK-1/AC-1", "suite" => "unit", "status" => "passed"}]
+      )
+
+    File.mkdir_p!("ceremony")
+    html = "<html>review packet</html>"
+    pdf = <<"pdf-bytes">>
+    File.write!("ceremony/candidate.json", AshAcceptance.Candidate.encode(candidate))
+    File.write!("ceremony/packet.html", html)
+    File.write!("ceremony/packet.pdf", pdf)
+
+    manifest = %{
+      "format" => 1,
+      "candidate_sha256" => candidate.digest,
+      "html_sha256" => AshAcceptance.Evidence.Atom.sha256(html),
+      "pdf_sha256" => AshAcceptance.Evidence.Atom.sha256(pdf)
+    }
+
+    packet = %{
+      "format" => 1,
+      "manifest" => manifest,
+      "manifest_sha256" => AshAcceptance.Chain.digest(manifest)
+    }
+
+    File.write!("ceremony/packet.json", Jason.encode!(packet))
+
+    statement = %{
+      "_type" => AshAcceptance.Certification.statement_type(),
+      "subject" => [
+        %{
+          "name" => "git+https://example.test/repo",
+          "digest" => %{"gitCommit" => commit, "gitTree" => tree}
+        }
+      ],
+      "predicate" => %{
+        "timeVerified" => "2026-12-15T12:00:00Z",
+        "verificationResult" => "PASSED",
+        "certification" => %{
+          "candidate" => candidate.digest,
+          "signingDigest" => String.duplicate("d", 64),
+          "author" => "builder",
+          "approvers" => [%{"id" => "qa-1"}, %{"id" => "qa-2"}]
+        }
+      }
+    }
+
+    packet_digests =
+      manifest
+      |> Map.take(["html_sha256", "pdf_sha256"])
+      |> Map.put("manifest_sha256", packet["manifest_sha256"])
+
+    {:ok, entry} = AshAcceptance.Chain.first(statement, packet: packet_digests)
+
+    File.write!(
+      "chain.json",
+      Jason.encode!(%{"format" => 1, "head" => entry["entry_hash"], "entries" => [entry]})
+    )
+
+    Mix.Task.rerun("ash_acceptance.chain", [
+      "--verify",
+      "chain.json",
+      "--packet",
+      "ceremony/packet.json"
+    ])
+
+    assert output() =~ "packet matches the chain head"
+
+    File.write!("ceremony/packet.pdf", "changed")
+
+    error =
+      assert_raise Mix.Error, fn ->
+        Mix.Task.rerun("ash_acceptance.chain", [
+          "--verify",
+          "chain.json",
+          "--packet",
+          "ceremony/packet.json"
+        ])
+      end
+
+    assert Exception.message(error) =~ "packet pdf_sha256 does not match the chain entry"
   end
 
   test "a spec its verifiers reject stops every task" do

@@ -12,14 +12,14 @@ defmodule AshAcceptance.Dsl.Observation do
     * `:lands_on`: the surface the persona ends up on;
     * `:record`: a fixture's record has attributes;
     * `:request`: the step sent a request (`request`: a GraphQL operation or an
-      HTTP route) to an app's API, and it was answered (`status`); a claim about
-      the client, which the browser's capture of the request can decide;
-    * `:served`: the app's backend handled that request; a claim about the
-      server, which the browser's capture alone never decides: it needs the
-      span the backend recorded for the request, in the request's own trace;
-    * `:visible`: a record bound to a fixture became visible to the app the
-      step walks (`visible: {kind, fixture}`), as the step's `await` measured it,
-      within `within` milliseconds;
+      HTTP route) to an app's API, and it was answered (`status`); an optional
+      `within` bounds the browser-captured duration;
+    * `:served`: the app's backend handled that request; an optional `within`
+      bounds its backend span duration, which is read only from the request's
+      own trace;
+    * `:acknowledged`: the browser showed feedback for the step's action; `within`
+      bounds `ack_ms` recorded from dispatch to first visible acknowledgement;
+      a missing measurement is `unknown`;
     * `:judged`: a question a person or a calibrated model answers over recorded
       evidence (`from`), with a written reason.
 
@@ -63,9 +63,9 @@ defmodule AshAcceptance.Dsl.Observation do
           | :record
           | :request
           | :served
+          | :acknowledged
           | :visible
           | :judged
-
   @type t :: %__MODULE__{kind: kind()}
 
   @doc "The option fields an observation can carry (every kind uses some of them)."
@@ -81,6 +81,7 @@ defmodule AshAcceptance.Dsl.Observation do
     :record,
     :request,
     :served,
+    :acknowledged,
     :visible
   ]
 

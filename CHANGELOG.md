@@ -3,6 +3,27 @@
 ## 0.1.0 (unreleased)
 
 First version.
+- Host check criteria (`check suite:`) backed by recorded ExUnit formatter output,
+  and criterion `procedure:` steps exported with generated `.sdlc` YAML. A missing
+  check result is `insufficient`; a failure is `not_met`.
+- `request`/`served` observations accept `within:` bounds using captured browser
+  duration or the backend span duration. Missing timing is `unknown`.
+- `AshAcceptance.Packet` builds a self-contained HTML ceremony packet with all
+  criteria, recorded first-attempt runs, inline figures and optional trace links.
+  Optional ash_paper rendering produces a PDF that must pass read-back.
+  The raster budget is 20 million pixels per figure so full-page captures remain renderable.
+- `AshAcceptance.Chain` links signed in-toto statements and packet digests with
+  canonical SHA-256 entries; its head must be anchored externally (protected Git
+  history and GitHub artifact attestation), not treated as a signature by itself.
+  `mix ash_acceptance.chain --verify PATH --packet packet.json` checks the downloaded candidate and packet bytes against
+  the latest chain entry; bare `--verify` remains a structural check for the pre-certification run.
+- `acknowledged within:` reads the runner's optional step `ack_ms` from action dispatch to first
+  visible feedback. Missing timing is `unknown` and cannot clear the criterion.
+- `AshAcceptance.Certify.compile/2` and `mix ash_acceptance.certify` compile recorded runs for one full
+  source tree, refuse unreadable manifests/checks, keep only the candidate's used run files, and write
+  `candidate.json` beside an append-only `FileLedger`. A failed ledger write stops the compile.
+- Criteria may declare `not_met:` to preserve coverage limitations in generated YAML and both
+  review-packet formats without changing the criterion's verdict.
 
 - More than one app: a spec gives `apps:` and `default_app:` (as the journeys
   do) instead of `surfaces:`; a criterion names the app its act is in with

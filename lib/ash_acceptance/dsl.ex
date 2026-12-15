@@ -150,15 +150,18 @@ defmodule AshAcceptance.Dsl do
              :request,
              """
              The step sent this request to an app's API and it was answered: a claim
-             about the client. The browser's capture of the request decides it: a
-             matching request answered below 400 (or with `status`) is `in`, one
-             answered otherwise `out`; none captured, or none answered, is `unknown`
-             (a capture that missed a request is not proof it was not sent).
+             about the client. The browser's capture decides status; `within:` can
+             bound its recorded `duration_ms`. A missing capture or duration is
+             `unknown`, and a capture that missed a request is not proof of absence.
              """,
              ~S|request {:graphql, "UpdateItem", :mutation}|,
              [:request],
              request: [type: @request_shape, required: true, doc: @request_doc],
              status: [type: :pos_integer, doc: "The status it must be answered with."],
+             within: [
+               type: :pos_integer,
+               doc: "At most this many milliseconds from the browser capture."
+             ],
              app: [type: :atom, doc: "The app whose API it is; by default the step's app."]
            )
 
@@ -167,17 +170,35 @@ defmodule AshAcceptance.Dsl do
             :served,
             """
             The app's backend handled the request: a claim about the server. The
-            browser saw a request and a status, which never decides it alone: it is
-            `in` only when the run recorded the span the backend wrote for that
-            request, in the request's own trace. A span of another trace does not
-            count. A request answered with 400 or more is `out`. Prove what the
-            server stored with `record`.
+            run must record a backend span for it in the request's own trace. A
+            `within:` bound reads that span's `duration_ms`; a missing span or
+            duration is `unknown`. A request answered with 400 or more is `out`.
+            Prove what the server stored with `record`.
             """,
             ~S|served {:graphql, "UpdateItem", :mutation}|,
             [:request],
             request: [type: @request_shape, required: true, doc: @request_doc],
+            within: [
+              type: :pos_integer,
+              doc: "At most this many milliseconds in the server span."
+            ],
             app: [type: :atom, doc: "The app whose backend it is; by default the step's app."]
           )
+  @acknowledged observation(
+                  :acknowledged,
+                  :acknowledged,
+                  """
+                  The browser showed feedback for the step's action. The runner records `ack_ms`
+                  from dispatch to first feedback; a missing measurement is `unknown`.
+                  """,
+                  ~S|acknowledged within: 100|,
+                  [],
+                  within: [
+                    type: :pos_integer,
+                    required: true,
+                    doc: "At most this many milliseconds to the first visible acknowledgement."
+                  ]
+                )
 
   @visible observation(
              :visible,
@@ -255,6 +276,7 @@ defmodule AshAcceptance.Dsl do
         @record,
         @request,
         @served,
+        @acknowledged,
         @visible,
         @judged
       ]
@@ -373,6 +395,32 @@ defmodule AshAcceptance.Dsl do
         contradiction of it, and a compile whose every criterion is deterministic
         needs no judge. Part of its hash.
         """
+      ],
+      check: [
+        type:
+          {:keyword_list,
+           [
+             suite: [
+               type: {:in, [:unit, :integration, :static, :script, :manual, :ci]},
+               required: true,
+               doc: "The host verification suite."
+             ],
+             test: [
+               type: :string,
+               doc: "An exact host test reference, such as `test/path_test.exs::case name`."
+             ]
+           ]},
+        doc: "A recorded host check instead of a journey observation or human attestation."
+      ],
+      procedure: [
+        type: {:list, :string},
+        default: [],
+        doc:
+          "Human reproduction steps shown in the ceremony packet, in order. Part of the criterion hash."
+      ],
+      not_met: [
+        type: :string,
+        doc: "What the current criterion's evidence does not establish. Part of its hash."
       ],
       attested: [
         type:

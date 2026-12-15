@@ -9,8 +9,9 @@ defmodule AshAcceptance.Ir do
   the order options are written in does not matter. Observe blocks, the
   observations in each, and fixture, locale and stack lists are sorted too: they
   are sets, so reordering them does not change the hash. Anything a criterion
-  claims does: its wording, who, given, act, locales, stacks, what it observes,
-  whether it is deterministic and who attests it.
+  claims does: its wording, its stated evidence limitation, who, given, act,
+  locales, stacks, what it observes, host checks, procedure, whether it is
+  deterministic and who attests it.
 
   Left out, so changing them needs no new version: the criterion's name in its
   module, the module, its item's title and source, source locations, and
@@ -36,6 +37,11 @@ defmodule AshAcceptance.Ir do
         ],
         "attested" => nil
       }
+
+  A host-verified criterion carries `"check" => %{ "suite" => "unit", "test" => "…" }`;
+  its optional `"procedure"` is a list of human reproduction steps, and its
+  optional `"not_met"` states what the evidence does not establish. These keys
+  are absent otherwise, so existing criterion hashes are unchanged.
 
   A `deterministic` criterion also has `"deterministic" => true`; the key is
   absent otherwise, so a criterion that does not set it hashes as it always did.
@@ -90,6 +96,9 @@ defmodule AshAcceptance.Ir do
       "observe" => c.observe |> Enum.map(&observe/1) |> sorted(),
       "attested" => attested(c.attested)
     }
+    |> put_check(c.check)
+    |> put_procedure(c.procedure)
+    |> put_not_met(c.not_met)
     |> deterministic(c)
     |> put_app(c.app)
   end
@@ -98,6 +107,19 @@ defmodule AshAcceptance.Ir do
   # block in its criterion's app, with no app.
   defp put_app(ir, nil), do: ir
   defp put_app(ir, app), do: Map.put(ir, "app", string(app))
+  defp put_check(ir, nil), do: ir
+
+  defp put_check(ir, check) do
+    value = %{"suite" => string(check[:suite])}
+    value = if check[:test], do: Map.put(value, "test", check[:test]), else: value
+    Map.put(ir, "check", value)
+  end
+
+  defp put_procedure(ir, steps) when steps in [nil, []], do: ir
+  defp put_procedure(ir, steps), do: Map.put(ir, "procedure", steps)
+
+  defp put_not_met(ir, nil), do: ir
+  defp put_not_met(ir, text), do: Map.put(ir, "not_met", text)
 
   # Only when set, so a criterion that does not set it keeps its hash.
   defp deterministic(ir, %Criterion{deterministic: true}), do: Map.put(ir, "deterministic", true)

@@ -5,8 +5,8 @@ defmodule AshAcceptance.Dsl.Criterion do
 
   It names who (`as`, a persona role), what world (`given`), what they do (`act`,
   an interaction journeys can perform) and in which app (`app`, in a spec about
-  more than one), where (`locale`, `across stacks:`), and how
-  it is evidenced: `observe` blocks, or `attested by:` a person. It never names a
+  more than one), where (`locale`, `across stacks:`), and how it is evidenced:
+  `observe` blocks, a host `check`, or `attested by:` a person. It never names a
   journey: `AshAcceptance.Plan` computes which journey steps can evidence it.
 
   A `deterministic` criterion is decided by its deterministic observations alone:
@@ -24,6 +24,9 @@ defmodule AshAcceptance.Dsl.Criterion do
     :locale,
     :across,
     :attested,
+    :check,
+    :procedure,
+    :not_met,
     :retired,
     :app,
     :__identifier__,
@@ -49,6 +52,9 @@ defmodule AshAcceptance.Dsl.Criterion do
           observe: [AshAcceptance.Dsl.Observe.t()],
           deterministic: boolean(),
           attested: keyword() | nil,
+          check: keyword() | nil,
+          procedure: [String.t()] | nil,
+          not_met: String.t() | nil,
           retired: String.t() | nil,
           app: atom() | nil
         }

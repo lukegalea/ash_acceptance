@@ -90,13 +90,24 @@ defmodule AshAcceptance.Compile do
   compiles), and the judge does not search the evidence for a contradiction of
   it. Its deterministic contradiction search (`untranslated` on the other
   evidence steps of its surfaces) still runs. When no criterion is asked of the
-  judge (every observed one is deterministic, retired, attested or unreachable,
+  judge (every observed one is deterministic, retired, attested, host-check or unreachable,
   and every prose one is attested), the compile neither loads nor readies the
   judge, `judge:` may be `nil`, and the candidate's `versions` name no judge.
   When any criterion is asked of it, the judge is required as above.
   """
 
-  alias AshAcceptance.{AgentRun, Candidate, Cascade, EvidenceRecord, Info, Judge, Plan, Verdict}
+  alias AshAcceptance.{
+    AgentRun,
+    Candidate,
+    Cascade,
+    Checks,
+    EvidenceRecord,
+    Info,
+    Judge,
+    Plan,
+    Verdict
+  }
+
   alias AshAcceptance.AgentRun.{Atoms, Criterion}
   alias AshAcceptance.Cascade.Prompts
   alias AshAcceptance.Evidence.{Catalog, Collect, Fact, Observe}
@@ -285,15 +296,13 @@ defmodule AshAcceptance.Compile do
   @doc """
   Compiles a candidate (see the moduledoc). `opts`: `tree` (`%{commit:, id:}`,
   full SHAs; required), `judge` (an `AshAcceptance.Judge`, or its keyword
-  configuration; required), `world`, `attestations` (criterion id =>
-  `%{"by" => ...}`, which must name the attester; for a declared `attested`
-  criterion an optional `"version"` must be the criterion's; for a prose
-  criterion also `"version"` and `"wording_hash"`, see the moduledoc; an
-  attestation that does not apply is set aside with the reason), `prose` (prose criteria: `%{"id",
-  "version", "wording", "locales"}`), `agent` (agent-run criteria, `AshAcceptance.AgentRun.Criterion`),
-  `agent_runs` (`AshAcceptance.AgentRun`), `record_criteria`
-  (`AshAcceptance.EvidenceRecord.Criterion`), `evidence_records`
-  (`AshAcceptance.EvidenceRecord`) and `now` (when freshness is decided).
+  configuration; required only when a judged result is needed), `world`,
+  `attestations` (criterion id => `%{"by" => ...}`), `checks` (a format-1
+  `AshAcceptance.Checks` envelope from the host's verification job), `prose`,
+  `agent`, `agent_runs`, `record_criteria`, `evidence_records` and `now`.
+  A malformed checks envelope refuses the compile; missing or skipped results
+  remain `insufficient` rather than passing.
+
   """
   @spec run(AshAcceptance.Specs.declared(), map(), [AshAcceptance.Evidence.Run.t()], keyword()) ::
           {:ok, Candidate.t()} | {:error, Stop.t()} | {:error, String.t()}
@@ -302,10 +311,12 @@ defmodule AshAcceptance.Compile do
     prose = opts[:prose] || []
     agent = opts[:agent] || []
     record_criteria = opts[:record_criteria] || []
+    check_results = opts[:checks] || []
 
     judge_needed? = judge_needed?(declared, journeys, prose, opts[:attestations] || %{})
 
-    with {:ok, judge} <- judge(opts[:judge], judge_needed?),
+    with {:ok, checks} <- Checks.normalize(check_results),
+         {:ok, judge} <- judge(opts[:judge], judge_needed?),
          :ok <- prose_ids(prose, declared),
          :ok <- agent_ids(agent, prose, declared),
          :ok <- record_criterion_ids(record_criteria, agent, prose, declared),
@@ -329,7 +340,7 @@ defmodule AshAcceptance.Compile do
         never_admit: false
       }
 
-      with {:ok, observed} <- judge_criteria(judge, declared, facts, collected, ctx, opts),
+      with {:ok, observed} <- judge_criteria(judge, declared, facts, collected, ctx, opts, checks),
            {:ok, prose} <- judge_prose(judge, prose, collected, ctx, opts[:attestations] || %{}) do
         criteria =
           observed ++
@@ -337,13 +348,20 @@ defmodule AshAcceptance.Compile do
             agent_criteria(agent, agents.runs) ++
             record_criteria(record_criteria, records.records, now)
 
+        versions = versions(judge)
+
+        versions =
+          if Enum.any?(declared, fn {_id, entry} -> entry.ir["check"] end),
+            do: Map.put(versions, "checks_format", Checks.format()),
+            else: versions
+
         {:ok,
          Candidate.build(%{
            tree: ctx.tree,
            criteria: criteria,
            runs: collected.used,
            excluded: collected.excluded,
-           versions: versions(judge),
+           versions: versions,
            atoms: evidence_atoms(criteria, collected)
          })}
       end
@@ -363,15 +381,15 @@ defmodule AshAcceptance.Compile do
   defp ready(%Judge{} = judge), do: Judge.ready(judge)
 
   # Whether any criterion is asked of the judge: an observed one that is not
-  # deterministic (retired, attested and unreachable ones are not asked), or a
-  # prose one no attestation settles.
+  # deterministic (retired, attested, unreachable and host-check criteria are not
+  # asked), or a prose one no attestation settles.
   defp judge_needed?(declared, journeys, prose, attestations) do
     observed? =
       declared
       |> Plan.plan(journeys)
       |> Map.fetch!("criteria")
       |> Enum.any?(fn entry ->
-        entry["status"] not in ["retired", "attested", "unreachable"] and
+        entry["status"] not in ["retired", "attested", "check", "unreachable"] and
           declared[entry["id"]].ir["deterministic"] != true
       end)
 
@@ -381,6 +399,7 @@ defmodule AshAcceptance.Compile do
 
   defp prose_ids(prose, declared) do
     ids = Enum.map(prose, & &1["id"])
+    clash = Enum.filter(ids, &Map.has_key?(declared, &1))
 
     cond do
       Enum.any?(
@@ -389,7 +408,7 @@ defmodule AshAcceptance.Compile do
       ) ->
         {:error, "a prose criterion needs an id, a version and its wording"}
 
-      (clash = Enum.filter(ids, &Map.has_key?(declared, &1))) != [] ->
+      clash != [] ->
         {:error, "prose criteria #{inspect(clash)} reuse a declared criterion's id"}
 
       length(Enum.uniq(ids)) != length(ids) ->
@@ -403,12 +422,14 @@ defmodule AshAcceptance.Compile do
   defp agent_ids(agent, prose, declared) do
     ids = Enum.map(agent, &Criterion.normalize(&1)["id"])
     taken = Map.keys(declared) ++ Enum.map(prose, & &1["id"])
+    problems = Enum.flat_map(agent, &Criterion.problems/1)
+    clash = Enum.filter(ids, &(&1 in taken))
 
     cond do
-      (problems = Enum.flat_map(agent, &Criterion.problems/1)) != [] ->
+      problems != [] ->
         {:error, "agent-run criteria: " <> Enum.join(problems, "; ")}
 
-      (clash = Enum.filter(ids, &(&1 in taken))) != [] ->
+      clash != [] ->
         {:error, "agent-run criteria #{inspect(clash)} reuse another criterion's id"}
 
       length(Enum.uniq(ids)) != length(ids) ->
@@ -426,11 +447,14 @@ defmodule AshAcceptance.Compile do
       Map.keys(declared) ++
         Enum.map(prose, & &1["id"]) ++ Enum.map(agent, &Criterion.normalize(&1)["id"])
 
+    problems = Enum.flat_map(criteria, &EvidenceRecord.Criterion.problems/1)
+    clash = Enum.filter(ids, &(&1 in taken))
+
     cond do
-      (problems = Enum.flat_map(criteria, &EvidenceRecord.Criterion.problems/1)) != [] ->
+      problems != [] ->
         {:error, "evidence-record criteria: " <> Enum.join(problems, "; ")}
 
-      (clash = Enum.filter(ids, &(&1 in taken))) != [] ->
+      clash != [] ->
         {:error, "evidence-record criteria #{inspect(clash)} reuse another criterion's id"}
 
       length(Enum.uniq(ids)) != length(ids) ->
@@ -578,20 +602,20 @@ defmodule AshAcceptance.Compile do
     }
   end
 
-  defp judge_criteria(judge, declared, facts, collected, ctx, opts) do
+  defp judge_criteria(judge, declared, facts, collected, ctx, opts, checks) do
     attestations = opts[:attestations] || %{}
 
     facts
     |> Enum.sort_by(&elem(&1, 0))
     |> Enum.reduce_while({:ok, []}, fn {id, f}, {:ok, acc} ->
-      case criterion(judge, id, declared[id], f, collected, ctx, attestations) do
+      case criterion(judge, id, declared[id], f, collected, ctx, attestations, checks) do
         {:ok, entry} -> {:cont, {:ok, acc ++ [entry]}}
         {:error, _} = error -> {:halt, error}
       end
     end)
   end
 
-  defp criterion(judge, id, declared, f, collected, ctx, attestations) do
+  defp criterion(judge, id, declared, f, collected, ctx, attestations, checks) do
     ir = declared.ir
 
     base = %{
@@ -616,6 +640,13 @@ defmodule AshAcceptance.Compile do
            "verdict" => "retired",
            "reasons" => [f.plan["retired_reason"]]
          })}
+
+      "check" ->
+        {:ok,
+         base
+         |> Map.put("kind", "check")
+         |> Map.merge(Checks.verdict(ir, checks))
+         |> Map.put_new("evidence", %{})}
 
       "attested" ->
         {:ok,

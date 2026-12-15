@@ -50,19 +50,17 @@ defmodule AshAcceptance.Evidence.Observe do
       that fixture with those attributes, else the fixture's record in the
       surface's data model (`_values` first). Absent: `unknown`.
 
-    * `request: req, status:`: the step's captured requests to the app's API
-      (`app:`, else the app the step walks) that match `req` (a GraphQL
-      operation and type, or an HTTP method and route). A claim about the
-      client, so the capture decides it: answered below 400 (or with `status`
-      when given) `in`; answered otherwise `out`; none captured, or one with no
-      answer seen, `unknown`. A capture that missed a request is not proof it
-      was not sent, so none captured is never `out`.
-    * `served: req`: the same requests, as a claim about the server. **The
-      browser's capture never decides it alone**: a request answered below 400
-      is `in` only when the run recorded the span the app's backend wrote for it
-      (`"server"`), and that span is in the request's own trace (its
-      `"trace_id"`). A span of another trace, a request with no trace id, or no
-      span at all is `unknown`. A request answered with 400 or more is `out`.
+    * `request: req, within:`: the step's captured requests to the app's API
+      (`app:`, else the app the step walks) that match `req` (a GraphQL operation
+      and type, or an HTTP method and route). Status is decided by the browser's
+      capture; `within` compares its `duration_ms`. Missing captures, answers or
+      durations are `unknown`, never a pass or proof of absence.
+    * `served: req, within:`: the same requests, as a claim about the server.
+      **The browser's capture never decides it alone**: a request answered below
+      400 is `in` only when the run recorded the backend span in the request's own
+      trace. `within` compares that span's `server.duration_ms`; missing spans,
+      trace ids or durations are `unknown`. A request answered with 400 or more
+      is `out`.
     * `visible: {kind, fixture}, within:`: the step's `await` of `kind` on a
       binding of the fixture, as the run measured it: visible within `within`
       (else the await's own bound) `in`; visible later `out`. Timed out,
@@ -246,6 +244,24 @@ defmodule AshAcceptance.Evidence.Observe do
   defp interaction(step, node), do: "the interaction at node #{node} of step #{step}"
 
   defp atom_id(step, key), do: step.atoms[key] && step.atoms[key].id
+
+  defp timed_result(_matched, nil, _duration, _what, _atoms, _source), do: nil
+
+  defp timed_result(matched, within, duration, what, atoms, source) do
+    durations = Enum.map(matched, fn {request, _atom} -> duration.(request) end)
+
+    cond do
+      Enum.any?(durations, &(not is_number(&1) or &1 < 0)) ->
+        {:unknown, "#{source} duration for #{what} was not measured", atoms}
+
+      (slowest = Enum.max(durations)) <= within ->
+        {:in, "#{source} for #{what} took #{slowest} ms (at most #{within} ms)", atoms}
+
+      true ->
+        {:out, "#{source} for #{what} took #{Enum.max(durations)} ms (at most #{within} ms)",
+         atoms}
+    end
+  end
 
   defp evaluate(%{"type" => "rows"} = o, s, env) do
     with {:ok, records, path} <- records(s, env, o["table"]),
@@ -439,7 +455,14 @@ defmodule AshAcceptance.Evidence.Observe do
              atoms}
 
           Enum.all?(matched, fn {r, _} -> answered?(r) end) ->
-            {:in, "#{what} was sent and answered #{answers(matched)}", atoms}
+            timed_result(
+              matched,
+              o["within"],
+              & &1["duration_ms"],
+              what,
+              atoms,
+              "browser request"
+            ) || {:in, "#{what} was sent and answered #{answers(matched)}", atoms}
 
           true ->
             {:unknown, "#{what} was sent, but no answer to it was seen", atoms}
@@ -463,9 +486,17 @@ defmodule AshAcceptance.Evidence.Observe do
           (ok = Enum.find(backed, fn {r, _} -> answered?(r) end)) != nil ->
             {r, _} = ok
 
-            {:in,
-             "the app's backend recorded span #{r["server"]["span_id"]} for #{what}, in its trace #{r["trace_id"]}",
-             atoms}
+            timed_result(
+              backed,
+              o["within"],
+              &get_in(&1, ["server", "duration_ms"]),
+              what,
+              atoms,
+              "server span"
+            ) ||
+              {:in,
+               "the app's backend recorded span #{r["server"]["span_id"]} for #{what}, in its trace #{r["trace_id"]}",
+               atoms}
 
           backed != [] ->
             {:unknown,
@@ -481,6 +512,26 @@ defmodule AshAcceptance.Evidence.Observe do
              "only the browser's capture of #{what}: no server-side observation (a span from the app's backend) backs it",
              atoms}
         end
+    end
+  end
+
+  defp evaluate(%{"type" => "acknowledged", "within" => within}, s, _env) do
+    acknowledgement_ms = Map.get(s.step, :ack_ms)
+    atoms = [atom_id(s, "acknowledgement")]
+
+    cond do
+      is_integer(acknowledgement_ms) and acknowledgement_ms >= 0 and acknowledgement_ms <= within ->
+        {:in,
+         "the browser acknowledged the action in #{acknowledgement_ms} ms (at most #{within} ms)",
+         atoms}
+
+      is_integer(acknowledgement_ms) and acknowledgement_ms >= 0 ->
+        {:out,
+         "the browser acknowledged the action in #{acknowledgement_ms} ms (at most #{within} ms)",
+         atoms}
+
+      true ->
+        {:unknown, "the run did not record a client acknowledgement duration", []}
     end
   end
 

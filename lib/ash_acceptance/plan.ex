@@ -31,6 +31,7 @@ defmodule AshAcceptance.Plan do
       candidates ran out, and what was wanted;
     * `attested`: it has no `observe`, only `attested by:`. It is planned as
       attested, never as covered;
+    * `check`: a host test or verification step supplies the evidence;
     * `retired`: it no longer counts.
 
   `mix ash_acceptance.plan --check` fails on `unreachable` and `partial`: unknown
@@ -44,8 +45,7 @@ defmodule AshAcceptance.Plan do
   @typedoc "The report: JSON data with string keys."
   @type report :: %{String.t() => term()}
 
-  @statuses ~w(reachable partial unreachable attested retired)
-
+  @statuses ~w(reachable partial unreachable attested check retired)
   @doc "The plan of `criteria` (`AshAcceptance.Specs.declared/0`) against `journeys` (`AshJourneys.Lock.declared/0`)."
   @spec plan(Specs.declared(), %{String.t() => %{ir: map()}}) :: report()
   def plan(criteria, journeys) do
@@ -77,6 +77,9 @@ defmodule AshAcceptance.Plan do
 
   defp criterion(_id, %{retired: reason}, _journeys) when is_binary(reason),
     do: %{"status" => "retired", "candidates" => [], "missing" => [], "retired_reason" => reason}
+
+  defp criterion(_id, %{ir: %{"check" => _}}, _journeys),
+    do: %{"status" => "check", "candidates" => [], "missing" => []}
 
   defp criterion(_id, %{ir: %{"observe" => []}}, _journeys),
     do: %{"status" => "attested", "candidates" => [], "missing" => []}
@@ -386,7 +389,7 @@ defmodule AshAcceptance.Plan do
       "ash_acceptance.plan: #{length(report["criteria"])} criteria; journeys: #{report["eligibility"]} " <>
         "(#{report["journeys"]["eligible"]} of #{report["journeys"]["declared"]})",
       "  #{s["reachable"]} reachable, #{s["partial"]} partial, #{s["unreachable"]} unreachable, " <>
-        "#{s["attested"]} attested, #{s["retired"]} retired"
+        "#{s["check"]} check, #{s["attested"]} attested, #{s["retired"]} retired"
     ]
 
     lines =

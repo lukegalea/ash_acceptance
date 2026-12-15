@@ -251,6 +251,20 @@ defmodule AshAcceptance.Evidence.Collect do
         %{"name" => step.name, "actor" => step.actor, "status" => Atom.to_string(step.status)}
       )
 
+    acknowledgement =
+      case Map.get(step, :ack_ms) do
+        duration_ms when is_integer(duration_ms) and duration_ms >= 0 ->
+          EvAtom.new(
+            address(s, "acknowledgement"),
+            :acknowledgement,
+            "The browser showed the step's first acknowledgement in #{duration_ms} ms.",
+            %{"duration_ms" => duration_ms}
+          )
+
+        _other ->
+          nil
+      end
+
     url =
       measured(snapshot["url"], fn m ->
         EvAtom.new(address(s, "url"), :url, "Page: #{m["path"]}", %{"path" => m["path"]})
@@ -332,6 +346,7 @@ defmodule AshAcceptance.Evidence.Collect do
 
     [
       record,
+      acknowledgement,
       url,
       a11y
       | records ++ interactions ++ expectations ++ audit ++ requests ++ awaits ++ figures

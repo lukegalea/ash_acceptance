@@ -87,6 +87,7 @@ defmodule AshAcceptance.Evidence.Atom do
           | :audit
           | :request
           | :await
+          | :acknowledgement
           | :figure
           | :catalog
           | :agent

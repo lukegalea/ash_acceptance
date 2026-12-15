@@ -1,4 +1,6 @@
 spark_locals_without_parens = [
+  acknowledged: 0,
+  acknowledged: 1,
   across: 1,
   act: 1,
   after: 1,
@@ -31,6 +33,7 @@ spark_locals_without_parens = [
   locale: 1,
   locales: 1,
   matches: 1,
+  not_met: 1,
   observe: 0,
   observe: 1,
   observe: 2,

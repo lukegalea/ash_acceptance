@@ -1,0 +1,152 @@
+{
+  "format": 1,
+  "manifest": {
+    "candidate_sha256": "8f0d7d8f53ae2e42191f04ce158688140a8dc4cff51f71aeabe802d30eee94d3",
+    "criteria": [
+      {
+        "check_suite": null,
+        "checks": [],
+        "evidence_steps": [],
+        "given": "a person is leaving",
+        "id": "OFF-1/AC-1",
+        "item": "OFF-1",
+        "item_title": "A leaver loses access",
+        "journeys": [
+          {
+            "journey": "revoke_a_leavers_access",
+            "locales": [
+              "en",
+              "fr"
+            ],
+            "stacks": [],
+            "step": "deactivate",
+            "version": 1
+          }
+        ],
+        "not_met": null,
+        "procedure": [
+          "Follow journey revoke_a_leavers_access, step deactivate."
+        ],
+        "reasons": [
+          "no first-attempt run of a candidate journey in locale en",
+          "no first-attempt run of a candidate journey in locale fr",
+          "record (0.0) has no fact: no evidence step reads it",
+          "cell (0.1) has no fact: no evidence step reads it",
+          "rows (0.2) has no fact: no evidence step reads it"
+        ],
+        "risk": "high",
+        "status": "reachable",
+        "test_reference": null,
+        "then": "their row shows them inactive",
+        "verdict": "insufficient",
+        "version": 1,
+        "when": "an administrator deactivates them and confirms"
+      },
+      {
+        "check_suite": null,
+        "checks": [],
+        "evidence_steps": [],
+        "given": "a person has been deactivated",
+        "id": "OFF-1/AC-2",
+        "item": "OFF-1",
+        "item_title": "A leaver loses access",
+        "journeys": [
+          {
+            "journey": "revoke_a_leavers_access",
+            "locales": [
+              "en",
+              "fr"
+            ],
+            "stacks": [],
+            "step": "signed_out",
+            "version": 1
+          }
+        ],
+        "not_met": null,
+        "procedure": [
+          "Follow journey revoke_a_leavers_access, step signed_out."
+        ],
+        "reasons": [
+          "no first-attempt run of a candidate journey in locale en",
+          "no first-attempt run of a candidate journey in locale fr",
+          "lands_on (0.0) has no fact: no evidence step reads it"
+        ],
+        "risk": "high",
+        "status": "reachable",
+        "test_reference": null,
+        "then": "they land on sign in",
+        "verdict": "insufficient",
+        "version": 1,
+        "when": "they next open the app"
+      },
+      {
+        "check_suite": null,
+        "checks": [],
+        "evidence_steps": [],
+        "given": "my language is French",
+        "id": "OFF-1/AC-3",
+        "item": "OFF-1",
+        "item_title": "A leaver loses access",
+        "journeys": [
+          {
+            "journey": "revoke_a_leavers_access",
+            "locales": [
+              "en",
+              "fr"
+            ],
+            "stacks": [],
+            "step": "find_the_person",
+            "version": 1
+          }
+        ],
+        "not_met": null,
+        "procedure": [
+          "Follow journey revoke_a_leavers_access, step find_the_person."
+        ],
+        "reasons": [
+          "no first-attempt run of a candidate journey in locale fr",
+          "untranslated (0.0) has no fact: no evidence step reads it",
+          "text (0.2) has no fact: no evidence step reads it"
+        ],
+        "risk": "medium",
+        "status": "reachable",
+        "test_reference": null,
+        "then": "every label is in French",
+        "verdict": "insufficient",
+        "version": 1,
+        "when": "I open the people list"
+      },
+      {
+        "check_suite": null,
+        "checks": [],
+        "evidence_steps": [],
+        "given": "a person has left",
+        "id": "OFF-1/AC-4",
+        "item": "OFF-1",
+        "item_title": "A leaver loses access",
+        "journeys": [],
+        "not_met": null,
+        "procedure": [],
+        "reasons": [
+          "no attestation is recorded; a person must attest it"
+        ],
+        "risk": "low",
+        "status": "attested",
+        "test_reference": null,
+        "then": "support explains the sign-out",
+        "verdict": "insufficient",
+        "version": 1,
+        "when": "their manager asks what happened"
+      }
+    ],
+    "figures": [],
+    "format": 1,
+    "html_sha256": "2faf95d10663ee4b334bcea48953f86c609e9f6cb860d5e1fb323b1b2d9b3df3",
+    "runs": [],
+    "tree": {
+      "commit": "7ae526c2d1a3f0f9e7d1c2b3a4d5e6f708192a3b",
+      "id": "0f1e2d3c4b5a69788796a5b4c3d2e1f00918a7b6"
+    }
+  },
+  "manifest_sha256": "4b4014442dc711568121929daab4eddb4f7cc5ea6d9329c47b329ad21a5f6ae9"
+}

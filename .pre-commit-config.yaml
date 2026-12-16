@@ -1,0 +1,24 @@
+# Generated-by-hand mirror of .github/workflows/ci.yml's local gates: the two
+# checks CI runs before compile, at `git commit`. Install with `prek install`
+# (or `pre-commit install`); both hooks need mix on PATH and one warm deps/
+# (_build) — the first run after a cold checkout compiles.
+#
+# `mix format --check-formatted` is folded into the spark hook (one mix boot
+# instead of two); CI runs them as separate steps.
+repos:
+  - repo: local
+    hooks:
+      - id: elixir-format
+        name: mix format --check-formatted
+        entry: mix format --check-formatted
+        language: system
+        files: \.(ex|exs)$
+        pass_filenames: false
+        require_serial: true
+      - id: spark-formatter-check
+        name: mix spark.formatter --check
+        entry: mix spark.formatter --extensions AshAcceptance.Dsl --check
+        language: system
+        files: ^(\.formatter\.exs$|lib/ash_acceptance/dsl.*\.ex$|lib/ash_acceptance\.ex$)
+        pass_filenames: false
+        require_serial: true

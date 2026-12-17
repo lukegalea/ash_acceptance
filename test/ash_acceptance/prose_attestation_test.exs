@@ -122,7 +122,15 @@ defmodule AshAcceptance.ProseAttestationTest do
           {"no version", %{"version" => nil}, "names no version"},
           {"a version that is not a number", %{"version" => "2"}, "names no version"},
           {"no attester", %{"by" => nil}, "names no attester"},
-          {"a blank attester", %{"by" => "  "}, "names no attester"}
+          {"a blank attester", %{"by" => "  "}, "names no attester"},
+          {"an at that is not ISO8601", %{"at" => "yesterday"}, "does not read as ISO8601"},
+          {"an at that is not text", %{"at" => 5}, "does not read as ISO8601"},
+          {"an at after the compile",
+           %{
+             "at" => "2030-01-01T00:00:00Z",
+             "version" => 2,
+             "wording_hash" => Compile.wording_hash(@wording)
+           }, "dated after the compile"}
         ] do
       test "#{name}: the criterion stays insufficient and says why" do
         c = compile([], attestations: attested(unquote(Macro.escape(overrides))))

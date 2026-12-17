@@ -43,7 +43,7 @@ defmodule AshAcceptance.Certify do
   names.
   """
 
-  alias AshAcceptance.{Candidate, Checks, Compile, FileLedger, Judge, Specs}
+  alias AshAcceptance.{Attestation, Candidate, Checks, Compile, FileLedger, Judge, Specs}
   alias AshAcceptance.Evidence.Run
   alias AshJourneys.Manifest
 
@@ -51,8 +51,9 @@ defmodule AshAcceptance.Certify do
 
   # `AshAcceptance.Compile.run/4`'s opts a certifying run passes through,
   # beside its own `tree`, `judge`, `world` and `checks`.
+  # `attestations` is not forwarded: `compile/2` loads it from a path (or
+  # takes a map) and hands `Compile.run/4` the decoded map itself.
   @forwarded [
-    :attestations,
     :prose,
     :agent,
     :record_criteria,
@@ -74,8 +75,12 @@ defmodule AshAcceptance.Certify do
     * `checks`: a path to a file of recorded host-check results
       (`AshAcceptance.Checks.load/1`), which decide the criteria declared
       with `check:`; a file that does not read refuses the compile;
+    * `attestations`: a path to a file of attestations
+      (`AshAcceptance.Attestation.load/1`, what `mix ash_acceptance.attest`
+      writes) or an already-decoded map of criterion id => attestation; a
+      file that does not read refuses the compile;
     * any other opt of `AshAcceptance.Compile.run/4` except `tree`, `judge`
-      and `checks` (`world`, `attestations`, `prose`, `agent`,
+      and `checks` (`world`, `prose`, `agent`,
       `record_criteria`, `agent_runs`, `evidence_records`, `now`) is passed
       through.
   """
@@ -90,6 +95,7 @@ defmodule AshAcceptance.Certify do
          {:ok, declared} <- named(specs(opts[:specs]), "the acceptance criteria"),
          {:ok, journeys} <- named(journeys(opts[:journeys]), "the journeys"),
          {:ok, checks} <- checks(opts[:checks]),
+         {:ok, attestations} <- attestations(opts[:attestations]),
          {:ok, runs} <- runs(runs_dir),
          :ok <- fresh(out),
          {:ok, judge} <- judge(opts[:judge], out),
@@ -102,7 +108,8 @@ defmodule AshAcceptance.Certify do
                tree: tree,
                judge: judge,
                world: opts[:world],
-               checks: checks
+               checks: checks,
+               attestations: attestations
              )
            )
            |> stopped(),
@@ -138,6 +145,24 @@ defmodule AshAcceptance.Certify do
 
   defp checks(other),
     do: {:error, "checks must be a path to a checks file (got #{inspect(other)})"}
+
+  # Attestations come as a path to a file of them (`AshAcceptance.Attestation`,
+  # what `mix ash_acceptance.attest` writes) or as the map itself. A file that
+  # does not read refuses the compile, like a checks file.
+  defp attestations(nil), do: {:ok, nil}
+  defp attestations(%{} = attestations), do: {:ok, attestations}
+
+  defp attestations(path) when is_binary(path) do
+    case Attestation.load(path) do
+      {:ok, attestations} -> {:ok, attestations}
+      {:error, reason} -> {:error, "the attestations file does not read: #{reason}"}
+    end
+  end
+
+  defp attestations(other),
+    do:
+      {:error,
+       "attestations must be a path to an attestations file or a map (got #{inspect(other)})"}
 
   defp journeys(nil), do: AshJourneys.Lock.declared()
   defp journeys(modules), do: AshJourneys.Lock.declared(modules)

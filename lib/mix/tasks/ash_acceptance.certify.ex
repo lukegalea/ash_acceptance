@@ -15,13 +15,20 @@ defmodule Mix.Tasks.AshAcceptance.Certify do
 
   `--checks PATH` names a file of recorded host-check results
   (`AshAcceptance.Checks`) that decides the criteria declared with `check:`.
+  `--attestations PATH` names a file of attestations
+  (`AshAcceptance.Attestation`): criterion id => who attests a criterion, as
+  `mix ash_acceptance.attest` writes it. An attested criterion with an
+  attestation for its current wording is `attested`; one set aside is named
+  with why. A manifest, checks file or attestations file that does not read
+  refuses the compile.
   `--specs` and `--journeys` override `config :ash_acceptance, specs:` and
   `config :ash_journeys, journeys:` with comma-separated module names.
 
   A run of another tree, a retried or flaky run, is listed in the candidate's
-  `excluded` and printed, and not kept. A manifest or a checks file that does
-  not read, a refusal (the output already holds a candidate or a ledger, a
-  SHA that is not full), and an unavailable judge, each exit non-zero with
+  `excluded` and printed, and not kept. A manifest, a checks file or an
+  attestations file that does not read, a refusal (the output already holds
+  a candidate or a ledger, a SHA that is not full), and an unavailable
+  judge, each exit non-zero with
   why, and nothing is written.
   """
 
@@ -34,6 +41,7 @@ defmodule Mix.Tasks.AshAcceptance.Certify do
     commit: :string,
     tree_id: :string,
     checks: :string,
+    attestations: :string,
     specs: :string,
     journeys: :string
   ]
@@ -68,8 +76,9 @@ defmodule Mix.Tasks.AshAcceptance.Certify do
            commit: opts[:commit],
            tree_id: opts[:tree_id],
            checks: opts[:checks],
-           specs: modules(opts[:specs]),
-           journeys: modules(opts[:journeys])
+           attestations: opts[:attestations],
+           specs: Mix.AshAcceptance.modules(opts[:specs]),
+           journeys: Mix.AshAcceptance.modules(opts[:journeys])
          ) do
       {:ok, result} ->
         Mix.shell().info(format(result))
@@ -111,23 +120,5 @@ defmodule Mix.Tasks.AshAcceptance.Certify do
 
     "ash_acceptance.certify: excluded #{run["run_id"]} #{run["journey"]} " <>
       "(#{run["locale"]}): #{codes}"
-  end
-
-  defp modules(nil), do: nil
-
-  defp modules(names) do
-    names
-    |> String.split(",")
-    |> Enum.map(&String.trim/1)
-    |> Enum.reject(&(&1 == ""))
-    |> Enum.map(&module!/1)
-  end
-
-  defp module!(name) do
-    if Regex.match?(~r/\A[A-Z][A-Za-z0-9_]*(\.[A-Z][A-Za-z0-9_]*)*\z/, name),
-      # The `Elixir.` prefix: a bare `String.to_atom/1` would build the
-      # unprefixed atom, which is never a module.
-      do: String.to_atom("Elixir." <> name),
-      else: Mix.raise("ash_acceptance.certify: #{inspect(name)} is not a module name")
   end
 end

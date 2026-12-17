@@ -408,8 +408,10 @@ defmodule AshAcceptance.Certification do
     }
   end
 
-  # Every prose criterion a person attested: who, when, and the version and
-  # wording they attested (`AshAcceptance.Compile`'s attested prose).
+  # Every criterion a person attested: who, when, and the version and wording
+  # they attested — `AshAcceptance.Compile`'s attested prose and its declared
+  # `attested` criteria alike. Both carry the attestation on the candidate's
+  # criterion.
   defp attestations(candidate) do
     for %{"verdict" => "attested", "attestation" => %{} = a} = c <- candidate["criteria"] do
       %{

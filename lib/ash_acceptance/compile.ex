@@ -10,8 +10,17 @@ defmodule AshAcceptance.Compile do
         judge: AshAcceptance.Judge.load!(),
         world: MyApp.Acceptance.EvidenceWorld,
         attestations: %{
-          "OFF-1/AC-4" => %{"by" => "qa", "at" => "2026-12-01"},
-          "IMP-1/AC-1" => %{"by" => "qa", "version" => 1, "wording_hash" => AshAcceptance.Compile.wording_hash("...")}
+          "OFF-1/AC-4" => %{
+            "by" => "qa",
+            "at" => "2026-12-01T09:00:00Z",
+            "version" => 1,
+            "wording_hash" => AshAcceptance.Compile.wording_hash(wording)
+          },
+          "IMP-1/AC-1" => %{
+            "by" => "qa",
+            "version" => 1,
+            "wording_hash" => AshAcceptance.Compile.wording_hash("...")
+          }
         },
         prose: [%{"id" => "IMP-1/AC-1", "version" => 1, "wording" => "...", "locales" => ["fr"]}]
       )
@@ -71,9 +80,10 @@ defmodule AshAcceptance.Compile do
   attestation in `attestations:` under its id, bound to its `version` and to
   `wording_hash/1` of its wording, makes it kind `attested` with verdict
   `attested` (`AshAcceptance.Verdict.attested/1`), and it is not judged. An
-  attestation that names no attester, or is for another version or other
-  wording, does not apply: the criterion is judged as if there were none, and
-  its reasons say why the attestation was set aside. So changing a prose
+  attestation that names no attester, no version, no wording hash, or is for
+  another version, other wording, or a time that does not read as ISO8601 or
+  is after the compile, does not apply: the criterion stays as if there were
+  none, and its reasons say why the attestation was set aside. So changing a
   criterion's wording, or bumping its version, needs a new attestation.
 
   ## Stops
@@ -297,7 +307,8 @@ defmodule AshAcceptance.Compile do
   Compiles a candidate (see the moduledoc). `opts`: `tree` (`%{commit:, id:}`,
   full SHAs; required), `judge` (an `AshAcceptance.Judge`, or its keyword
   configuration; required only when a judged result is needed), `world`,
-  `attestations` (criterion id => `%{"by" => ...}`), `checks` (a format-1
+  `attestations` (criterion id => an attestation: `%{"by" => ...}`,
+  `"version"`, `"wording_hash"`, and optional `"at"`), `checks` (a format-1
   `AshAcceptance.Checks` envelope from the host's verification job), `prose`,
   `agent`, `agent_runs`, `record_criteria`, `evidence_records` and `now`.
   A malformed checks envelope refuses the compile; missing or skipped results
@@ -313,14 +324,13 @@ defmodule AshAcceptance.Compile do
     record_criteria = opts[:record_criteria] || []
     check_results = opts[:checks] || []
 
-    judge_needed? = judge_needed?(declared, journeys, prose, opts[:attestations] || %{})
-
-    with {:ok, checks} <- Checks.normalize(check_results),
+    with {:ok, now} <- now(opts[:now]),
+         judge_needed? = judge_needed?(declared, journeys, prose, opts[:attestations] || %{}, now),
+         {:ok, checks} <- Checks.normalize(check_results),
          {:ok, judge} <- judge(opts[:judge], judge_needed?),
          :ok <- prose_ids(prose, declared),
          :ok <- agent_ids(agent, prose, declared),
          :ok <- record_criterion_ids(record_criteria, agent, prose, declared),
-         {:ok, now} <- now(opts[:now]),
          {:ok, collected} <- Collect.collect(runs, tree, journeys),
          {:ok, agents} <- collect_agent_runs(opts[:agent_runs] || [], tree),
          {:ok, records} <- collect_evidence_records(opts[:evidence_records] || [], now),
@@ -337,7 +347,8 @@ defmodule AshAcceptance.Compile do
       ctx = %{
         tree: %{"commit" => tree.commit, "id" => tree.id},
         figure: figure_reader(runs),
-        never_admit: false
+        never_admit: false,
+        now: now
       }
 
       with {:ok, observed} <- judge_criteria(judge, declared, facts, collected, ctx, opts, checks),
@@ -383,7 +394,7 @@ defmodule AshAcceptance.Compile do
   # Whether any criterion is asked of the judge: an observed one that is not
   # deterministic (retired, attested, unreachable and host-check criteria are not
   # asked), or a prose one no attestation settles.
-  defp judge_needed?(declared, journeys, prose, attestations) do
+  defp judge_needed?(declared, journeys, prose, attestations, now) do
     observed? =
       declared
       |> Plan.plan(journeys)
@@ -394,7 +405,10 @@ defmodule AshAcceptance.Compile do
       end)
 
     observed? or
-      Enum.any?(prose, &(not match?({:ok, _}, prose_attestation(&1, attestations[&1["id"]]))))
+      Enum.any?(
+        prose,
+        &(not match?({:ok, _}, prose_attestation(&1, attestations[&1["id"]], now)))
+      )
   end
 
   defp prose_ids(prose, declared) do
@@ -652,7 +666,7 @@ defmodule AshAcceptance.Compile do
         {:ok,
          base
          |> Map.put("kind", "attested")
-         |> Map.merge(declared_attestation(ir, attestations[id]))}
+         |> Map.merge(declared_attestation(ir, attestations[id], ctx.now))}
 
       "unreachable" ->
         {:ok, Map.merge(base, Verdict.observed(%{plan: f.plan}))}
@@ -771,7 +785,7 @@ defmodule AshAcceptance.Compile do
     prose
     |> Enum.sort_by(& &1["id"])
     |> Enum.reduce_while({:ok, []}, fn p, {:ok, acc} ->
-      case prose_attestation(p, Map.get(attestations, p["id"])) do
+      case prose_attestation(p, Map.get(attestations, p["id"]), ctx.now) do
         {:ok, attestation} ->
           {:cont, {:ok, acc ++ [attested_prose(p, attestation)]}}
 
@@ -786,9 +800,9 @@ defmodule AshAcceptance.Compile do
 
   # An attestation applies to a prose criterion only when it names who attests,
   # and is for the criterion's version and its wording as it stands.
-  defp prose_attestation(_p, nil), do: :none
+  defp prose_attestation(_p, nil, _now), do: :none
 
-  defp prose_attestation(p, %{} = attestation) do
+  defp prose_attestation(p, %{} = attestation, now) do
     a = AgentRun.stringify(attestation)
 
     cond do
@@ -805,6 +819,9 @@ defmodule AshAcceptance.Compile do
       a["wording_hash"] != wording_hash(p["wording"]) ->
         {:set_aside, "the recorded attestation is for other wording than the criterion's"}
 
+      reason = time_set_aside(a["at"], now) ->
+        {:set_aside, reason}
+
       true ->
         {:ok,
          a
@@ -813,38 +830,76 @@ defmodule AshAcceptance.Compile do
     end
   end
 
-  defp prose_attestation(_p, other),
+  defp prose_attestation(_p, other, _now),
     do: {:set_aside, "the recorded attestation is not a map (#{inspect(other)})"}
 
   # A declared `attested` criterion's attestation applies only when it names
-  # who attests and, when it names a version, is for the criterion's version.
-  # Otherwise it is set aside with the reason and the criterion stays
-  # insufficient: an attestation that cannot say who vouched, or vouched for
-  # another version, is no attestation.
-  defp declared_attestation(_ir, nil), do: Verdict.attested(nil)
+  # who attests, the criterion's version, its wording's hash, and a time that
+  # reads as ISO8601 and is not after the compile. Otherwise it is set aside
+  # with the reason and the criterion stays insufficient: an attestation that
+  # cannot say who vouched, or vouched for another version or other wording,
+  # is no attestation. One that names a time which does not read, or a time
+  # after the compile, does not apply either.
+  defp declared_attestation(_ir, nil, _now), do: Verdict.attested(nil)
 
-  defp declared_attestation(ir, %{} = attestation) do
+  defp declared_attestation(ir, %{} = attestation, now) do
     a = AgentRun.stringify(attestation)
 
     cond do
       not AshAcceptance.Gate.written?(a["by"]) ->
         set_aside_attestation("the recorded attestation names no attester")
 
-      Map.has_key?(a, "version") and not is_integer(a["version"]) ->
+      not is_integer(a["version"]) ->
         set_aside_attestation("the recorded attestation names no version")
 
-      Map.has_key?(a, "version") and a["version"] != ir["version"] ->
+      a["version"] != ir["version"] ->
         set_aside_attestation(
           "the recorded attestation is for version #{a["version"]}, not version #{ir["version"]}"
         )
 
+      not AshAcceptance.Gate.written?(a["wording_hash"]) ->
+        set_aside_attestation("the recorded attestation names no wording hash")
+
+      a["wording_hash"] != wording_hash(ir["wording"]) ->
+        set_aside_attestation(
+          "the recorded attestation is for other wording than the criterion's"
+        )
+
+      reason = time_set_aside(a["at"], now) ->
+        set_aside_attestation(reason)
+
       true ->
-        Verdict.attested(a)
+        a
+        |> Verdict.attested()
+        |> Map.put(
+          "attestation",
+          a
+          |> Map.take(["by", "at", "version", "wording_hash"])
+          |> Map.reject(fn {_k, v} -> is_nil(v) end)
+        )
     end
   end
 
-  defp declared_attestation(_ir, other),
+  defp declared_attestation(_ir, other, _now),
     do: set_aside_attestation("the recorded attestation is not a map (#{inspect(other)})")
+
+  # An attestation may name when it was made (`at`). One whose time does not
+  # read as ISO8601, or whose time is after the compile, does not apply.
+  defp time_set_aside(nil, _now), do: nil
+
+  defp time_set_aside(at, now) when is_binary(at) do
+    case DateTime.from_iso8601(at) do
+      {:ok, at, _} ->
+        if DateTime.compare(at, now) == :gt,
+          do: "the recorded attestation is dated after the compile"
+
+      {:error, _} ->
+        "the recorded attestation names a time that does not read as ISO8601"
+    end
+  end
+
+  defp time_set_aside(_other, _now),
+    do: "the recorded attestation names a time that does not read as ISO8601"
 
   defp set_aside_attestation(reason) do
     Map.update!(Verdict.attested(nil), "reasons", &(&1 ++ [reason <> ", so it does not apply"]))

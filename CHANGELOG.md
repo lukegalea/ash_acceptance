@@ -3,6 +3,25 @@
 ## 0.1.0 (unreleased)
 
 First version.
+- `mix ash_acceptance.attest CRITERION_ID --by NAME [--at ISO8601] --out FILE [--specs M1,M2]`
+  writes the attestation entry for a declared `attested` criterion as it stands now — attester,
+  the criterion's current version and `Compile.wording_hash/1` of its current wording — merging
+  into `--out` atomically and keeping the other criteria's entries. An unknown id, a criterion
+  not declared `attested by:`, a retired criterion, a blank attester, a `--at` that is not
+  ISO8601 and an `--out` file that does not read each refuse, and nothing is written. The file
+  it reads may not name a criterion twice.
+- `mix ash_acceptance.certify --attestations PATH` and `Certify.compile/2`'s `attestations:`
+  (a path or a map) take that file: an attested criterion whose attestation applies is
+  `attested`, with the attestation recorded in the candidate; one set aside is `insufficient`
+  with the reason. A file that does not read refuses the compile and nothing is written.
+- A declared `attested` criterion's attestation is now bound like a prose one: it must name
+  who attests, the criterion's `version` and its wording's `wording_hash`, and may name an
+  `at` — which must read as ISO8601 and be no later than the compile. Anything else is set
+  aside with the reason, and the criterion stays `insufficient`. Prose attestations are
+  held to the same time rules: a prose attestation that does not apply no longer reads as
+  settled, so a compile that would have judged it still needs its judge. The old
+  date-only example (`%{"by" => "qa", "at" => "2026-12-01"}` with no version or wording
+  hash) is now set aside.
 - Host check criteria (`check suite:`) backed by recorded ExUnit formatter output,
   and criterion `procedure:` steps exported with generated `.sdlc` YAML. A missing
   check result is `insufficient`; a failure is `not_met`.

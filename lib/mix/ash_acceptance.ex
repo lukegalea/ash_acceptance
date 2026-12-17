@@ -29,4 +29,24 @@ defmodule Mix.AshAcceptance do
   @spec refuse!(String.t(), [String.t()]) :: no_return()
   def refuse!(heading, problems),
     do: Mix.raise(Enum.join([heading | Enum.map(problems, &("  " <> &1))], "\n"))
+
+  @doc "Comma-separated module names, as the tasks' `--specs` and `--journeys` take."
+  @spec modules(String.t() | nil) :: [module()] | nil
+  def modules(nil), do: nil
+
+  def modules(names) do
+    names
+    |> String.split(",")
+    |> Enum.map(&String.trim/1)
+    |> Enum.reject(&(&1 == ""))
+    |> Enum.map(&module!/1)
+  end
+
+  defp module!(name) do
+    if Regex.match?(~r/\A[A-Z][A-Za-z0-9_]*(\.[A-Z][A-Za-z0-9_]*)*\z/, name),
+      # The `Elixir.` prefix: a bare `String.to_atom/1` would build the
+      # unprefixed atom, which is never a module.
+      do: String.to_atom("Elixir." <> name),
+      else: Mix.raise("ash_acceptance: #{inspect(name)} is not a module name")
+  end
 end

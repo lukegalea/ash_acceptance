@@ -43,7 +43,7 @@ defmodule AshAcceptance.CompileTest do
 
   test "the fixture runs compile to a candidate: met, review (judged), attested" do
     {:ok, candidate} =
-      compile([revoke("en"), revoke("fr")], attestations: %{"OFF-1/AC-4" => %{"by" => "qa"}})
+      compile([revoke("en"), revoke("fr")], attestations: %{"OFF-1/AC-4" => attested_entry()})
 
     c = by_id(candidate)
     assert c["OFF-1/AC-1"]["verdict"] == "met"
@@ -524,7 +524,7 @@ defmodule AshAcceptance.CompileTest do
   describe "the gate" do
     test "passes met and attested, blocks review, insufficient (unless waived), not met and unreachable" do
       {:ok, candidate} =
-        compile([revoke("en"), revoke("fr")], attestations: %{"OFF-1/AC-4" => %{"by" => "qa"}})
+        compile([revoke("en"), revoke("fr")], attestations: %{"OFF-1/AC-4" => attested_entry()})
 
       assert {:blocked, [%{"id" => "OFF-1/AC-3", "verdict" => "review"}]} = Gate.check(candidate)
 
@@ -532,7 +532,7 @@ defmodule AshAcceptance.CompileTest do
 
       {:ok, candidate} =
         compile([revoke("en"), revoke("fr")],
-          attestations: %{"OFF-1/AC-4" => %{"by" => "qa"}},
+          attestations: %{"OFF-1/AC-4" => attested_entry()},
           judge: judge(settings: [band_table: table])
         )
 

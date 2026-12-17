@@ -4,7 +4,7 @@ defmodule Mix.Tasks.AshAcceptanceAttestTest do
   # The task reads the application environment and the working directory.
   use ExUnit.Case, async: false
 
-  alias AshAcceptance.{Compile, Test.Evidence}
+  alias AshAcceptance.{Compile, Test.Evidence, Test.SpecSource}
 
   setup do
     root =
@@ -111,12 +111,68 @@ defmodule Mix.Tasks.AshAcceptanceAttestTest do
     assert File.read!(out) == "{not json"
   end
 
-  test "usage without --by or --out refuses" do
+  test "a leftover argument is a usage error" do
     error =
       assert_raise Mix.Error, fn ->
         attest(["OFF-1/AC-4", "--by", "hari", "--out", "/tmp/attestations.json", "extra"])
       end
 
     assert Exception.message(error) =~ "usage: mix ash_acceptance.attest"
+  end
+
+  test "missing --by is a usage error", %{out: out} do
+    error =
+      assert_raise Mix.Error, fn ->
+        attest(["OFF-1/AC-4", "--out", out])
+      end
+
+    assert Exception.message(error) =~ "usage: mix ash_acceptance.attest"
+    refute File.exists?(out)
+  end
+
+  test "missing --out is a usage error" do
+    error =
+      assert_raise Mix.Error, fn ->
+        attest(["OFF-1/AC-4", "--by", "hari"])
+      end
+
+    assert Exception.message(error) =~ "usage: mix ash_acceptance.attest"
+  end
+
+  test "a retired criterion refuses", %{root: root, out: out} do
+    module = retired_spec()
+
+    error =
+      assert_raise Mix.Error, fn ->
+        attest(["OFF-1/AC-9", "--by", "hari", "--out", out, "--specs", inspect(module)])
+      end
+
+    assert Exception.message(error) =~ "OFF-1/AC-9 is retired"
+    refute File.exists?(out)
+    assert File.ls!(root) == []
+  end
+
+  # A spec holding one retired criterion, compiled from source.
+  defp retired_spec do
+    module = SpecSource.fresh(AshAcceptance.Test.AttestRetiredSpec)
+
+    path =
+      System.tmp_dir!()
+      |> Path.join("#{module |> to_string() |> String.split(".") |> List.last()}.ex")
+
+    File.write!(
+      path,
+      SpecSource.module(
+        module,
+        SpecSource.criterion(~s(retired "superseded"
+    attested by: :qa),
+          id: "OFF-1/AC-9"
+        )
+      )
+    )
+
+    SpecSource.compile(File.read!(path))
+    on_exit(fn -> File.rm(path) end)
+    module
   end
 end

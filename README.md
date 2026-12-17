@@ -242,7 +242,14 @@ AshAcceptance.Compile.run(declared, journeys, runs,
   judge: AshAcceptance.Judge.load!(),
   world: MyApp.Acceptance.EvidenceWorld,
   checks: AshAcceptance.Checks.load!("_build/test/acceptance-checks.json"),
-  attestations: %{"OFF-1/AC-4" => %{"by" => "qa"}}
+  attestations: %{
+    "OFF-1/AC-4" => %{
+      "by" => "qa",
+      "at" => "2026-12-01T09:00:00Z",
+      "version" => 1,
+      "wording_hash" => AshAcceptance.Compile.wording_hash(wording)
+    }
+  }
 )
 #=> {:ok, %AshAcceptance.Candidate{}} | {:error, %AshAcceptance.Judge.Stop{}}
 ```
@@ -436,10 +443,17 @@ AshAcceptance.Compile.run(declared, journeys, runs,
 
 The criterion is then kind `attested`, verdict `attested`, and is not judged;
 the gate passes it without a waiver, and the certification statement lists it
-with its attester (`attestations`). An attestation that names no attester, or
-is for another version or other wording, is set aside: the criterion is judged
-as if there were none, and its reasons say why. Changing the wording needs a
-new attestation.
+with its attester (`attestations`). An attestation that names no attester, no
+version, no wording hash, or is for another version, other wording, or a time
+that does not read as ISO8601 or is after the compile, is set aside: the
+criterion stays as if there were none, and its reasons say why. Changing the
+wording, or bumping the version, needs a new attestation. A criterion
+declared `attested by:` is bound the same way, and is `attested` only when
+the candidate's `attestations:` carries a full entry for it. `by` is free text: the package checks only that it is
+written — who may attest is decided by the flow that produces the file (a
+host's review, or its GitHub signing flow), not by the package.
+
+#### Writing the entries: mix ash_acceptance.attest
 
 To write an entry without hand-computing the hash, use the attest task. It
 reads the declared criteria and fills in the criterion's current version and
@@ -486,7 +500,7 @@ candidate's JSON data and the rows the host passes in.
   a SLSA Verification Summary predicate over the tree, naming the candidate and
   run manifests as input attestations, and a `certification` extension with the
   approvers, the author, each waiver (criterion, reason, by), each decision,
-  every criterion's verdict, each attested prose criterion with its attester,
+  every criterion's verdict, each attested criterion with its attester,
   every evidence digest, and the model, prompt and
   band-table versions. `Certification.verify_statement/3` checks it against the
   stored candidate, decisions, waivers and signatures (and the stored run

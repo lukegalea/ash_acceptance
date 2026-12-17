@@ -51,8 +51,9 @@ defmodule AshAcceptance.Certify do
 
   # `AshAcceptance.Compile.run/4`'s opts a certifying run passes through,
   # beside its own `tree`, `judge`, `world` and `checks`.
+  # `attestations` is not forwarded: `compile/2` loads it from a path (or
+  # takes a map) and hands `Compile.run/4` the decoded map itself.
   @forwarded [
-    :attestations,
     :prose,
     :agent,
     :record_criteria,

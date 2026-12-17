@@ -50,7 +50,7 @@ defmodule AshAcceptance.CertificationTest do
         attestations: attested()
       )
 
-  defp attested, do: %{"OFF-1/AC-4" => %{"by" => "qa"}}
+  defp attested, do: %{"OFF-1/AC-4" => attested_entry()}
 
   defp seen(c), do: %{"candidate" => c["digest"], "tree" => c["tree"]["id"]}
 
@@ -632,6 +632,21 @@ defmodule AshAcceptance.CertificationTest do
       assert Enum.map(c["approvers"], & &1["id"]) == ["qa-1", "qa-2"]
       assert c["author"] == @author
       assert c["candidate"] == cert.candidate["digest"]
+
+      # The declared attested criterion's attester is listed, bound to the
+      # version and wording the person attested.
+      assert [
+               %{
+                 "criterion" => "OFF-1/AC-4",
+                 "by" => "qa",
+                 "at" => "2026-12-01T09:00:00Z",
+                 "version" => 1,
+                 "wording_hash" => wordhash
+               }
+             ] = c["attestations"]
+
+      assert wordhash ==
+               Compile.wording_hash(declared()["OFF-1/AC-4"].ir["wording"])
 
       assert %{"ash_acceptance:candidate" => _} =
                Map.new(p["inputAttestations"], &{&1["uri"], &1["digest"]["sha256"]})

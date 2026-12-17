@@ -82,7 +82,7 @@ defmodule AshAcceptance.AgentCompileTest do
       compile([revoke("en"), revoke("fr")],
         declared: declared(),
         journeys: journeys(),
-        attestations: %{"OFF-1/AC-4" => %{"by" => "qa"}},
+        attestations: %{"OFF-1/AC-4" => attested_entry()},
         agent: [@builds],
         agent_runs: [agent_run()]
       )

@@ -22,9 +22,9 @@ defmodule Mix.Tasks.AshAcceptance.Attest do
 
   use Mix.Task
 
-  alias AshAcceptance.{Attestation, Json}
+  alias AshAcceptance.{Attestation, Json, Specs}
 
-  @switches [by: :string, at: :string, out: :string]
+  @switches [by: :string, at: :string, out: :string, specs: :string]
 
   @impl true
   def run(args) do
@@ -44,16 +44,53 @@ defmodule Mix.Tasks.AshAcceptance.Attest do
   defp usage,
     do:
       Mix.raise(
-        "usage: mix ash_acceptance.attest CRITERION_ID --by NAME [--at ISO8601] --out FILE"
+        "usage: mix ash_acceptance.attest CRITERION_ID --by NAME [--at ISO8601] --out FILE [--specs M1,M2]"
       )
 
+  defp specs(nil), do: Specs.declared()
+  defp specs(names), do: Specs.declared(modules(names))
+
+  defp modules(names) do
+    names
+    |> String.split(",")
+    |> Enum.map(&String.trim/1)
+    |> Enum.reject(&(&1 == ""))
+    |> Enum.map(&module!/1)
+  end
+
+  defp module!(name) do
+    if Regex.match?(~r/\A[A-Z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)*\z/, name),
+      do: String.to_atom("Elixir." <> name),
+      else: Mix.raise("ash_acceptance.attest: #{inspect(name)} is not a module name")
+  end
+
   defp attest(id, opts) do
-    declared = Mix.AshAcceptance.declared!()
+    Mix.Task.run("compile")
+    Mix.Task.run("app.config")
+
+    declared =
+      case specs(opts[:specs]) do
+        {:ok, declared} ->
+          declared
+
+        {:error, problems} ->
+          Mix.AshAcceptance.refuse!("ash_acceptance.attest: the specs do not read", problems)
+      end
 
     with {:ok, entry} <- Attestation.entry(declared, id, by: opts[:by], at: opts[:at]),
          {:ok, merged} <- Attestation.merge(opts[:out], %{id => entry}) do
-      File.mkdir_p!(Path.dirname(opts[:out]))
-      File.write!(opts[:out], Json.encode!(merged))
+      # Written atomically, so a signer never reads half a file.
+      dir = Path.dirname(opts[:out])
+      File.mkdir_p!(dir)
+
+      tmp =
+        Path.join(
+          dir,
+          "." <> Path.basename(opts[:out]) <> ".tmp#{System.unique_integer([:positive])}"
+        )
+
+      File.write!(tmp, Json.encode!(merged))
+      File.rename!(tmp, opts[:out])
 
       Mix.shell().info(
         "ash_acceptance.attest: #{id} attested by #{entry["by"]}" <>

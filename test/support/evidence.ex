@@ -29,6 +29,18 @@ defmodule AshAcceptance.Test.Evidence do
     declared
   end
 
+  # A full, bound attestation entry for a declared `attested` criterion, as
+  # `mix ash_acceptance.attest` would write it.
+  def attested_entry(id \\ "OFF-1/AC-4", by \\ "qa") do
+    {:ok, entry} =
+      AshAcceptance.Attestation.entry(declared(), id,
+        by: by,
+        at: "2026-12-01T09:00:00Z"
+      )
+
+    entry
+  end
+
   # --- what a page showed ---------------------------------------------------------
 
   def a11y(text),

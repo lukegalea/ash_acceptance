@@ -76,11 +76,8 @@ defmodule AshAcceptance.Attestation do
 
   defp nested_duplicate(%Jason.OrderedObject{} = object) do
     case no_duplicate_keys(object) do
-      :ok ->
-        Enum.find_value(object.values, fn {_key, value} -> nested_duplicate(value) end)
-
-      error ->
-        error
+      :ok -> nil
+      error -> error
     end
   end
 

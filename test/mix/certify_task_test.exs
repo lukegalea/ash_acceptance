@@ -164,4 +164,72 @@ defmodule Mix.Tasks.AshAcceptanceCertifyTest do
       Mix.Task.rerun("ash_acceptance.certify", args(runs, out) ++ ["extra"])
     end
   end
+
+  test "--attestations turns the attested criterion attested, and lists the attester in the candidate",
+       %{root: root, runs: runs, out: out} do
+    RunDirs.write(runs, revoke("en"))
+    attestations = Path.join(root, "attestations.json")
+
+    File.write!(
+      attestations,
+      Jason.encode!(%{"OFF-1/AC-4" => %{"by" => "hari", "at" => "2026-12-17T09:00:00Z"}})
+    )
+
+    Mix.Task.rerun("ash_acceptance.certify", args(runs, out) ++ ["--attestations", attestations])
+
+    candidate =
+      out |> Path.join("candidate.json") |> File.read!() |> Jason.decode!()
+
+    criterion = Enum.find(candidate["criteria"], &(&1["id"] == "OFF-1/AC-4"))
+    assert criterion["verdict"] == "attested"
+    assert criterion["reasons"] == ["attested by hari"]
+    assert criterion["attestation"]["by"] == "hari"
+  end
+
+  test "an attestation for other wording is set aside with the reason shown", %{
+    root: root,
+    runs: runs,
+    out: out
+  } do
+    RunDirs.write(runs, revoke("en"))
+    attestations = Path.join(root, "attestations.json")
+
+    File.write!(
+      attestations,
+      Jason.encode!(%{
+        "OFF-1/AC-4" => %{
+          "by" => "hari",
+          "version" => 1,
+          "wording_hash" => String.duplicate("0", 64)
+        }
+      })
+    )
+
+    Mix.Task.rerun("ash_acceptance.certify", args(runs, out) ++ ["--attestations", attestations])
+
+    candidate =
+      out |> Path.join("candidate.json") |> File.read!() |> Jason.decode!()
+
+    criterion = Enum.find(candidate["criteria"], &(&1["id"] == "OFF-1/AC-4"))
+    assert criterion["verdict"] == "insufficient"
+    assert Enum.any?(criterion["reasons"], &String.contains?(&1, "is for other wording"))
+  end
+
+  test "an attestations file that does not read exits non-zero, and nothing is written",
+       %{root: root, runs: runs, out: out} do
+    RunDirs.write(runs, revoke("en"))
+    attestations = Path.join(root, "attestations.json")
+    File.write!(attestations, "{bad")
+
+    error =
+      assert_raise Mix.Error, fn ->
+        Mix.Task.rerun(
+          "ash_acceptance.certify",
+          args(runs, out) ++ ["--attestations", attestations]
+        )
+      end
+
+    assert Exception.message(error) =~ "the attestations file does not read"
+    refute File.exists?(out)
+  end
 end

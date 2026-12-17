@@ -15,13 +15,20 @@ defmodule Mix.Tasks.AshAcceptance.Certify do
 
   `--checks PATH` names a file of recorded host-check results
   (`AshAcceptance.Checks`) that decides the criteria declared with `check:`.
+  `--attestations PATH` names a file of attestations
+  (`AshAcceptance.Attestation`): criterion id => who attests a criterion, as
+  `mix ash_acceptance.attest` writes it. An attested criterion with an
+  attestation for its current wording is `attested`; one set aside is named
+  with why. A manifest, checks file or attestations file that does not read
+  refuses the compile.
   `--specs` and `--journeys` override `config :ash_acceptance, specs:` and
   `config :ash_journeys, journeys:` with comma-separated module names.
 
   A run of another tree, a retried or flaky run, is listed in the candidate's
-  `excluded` and printed, and not kept. A manifest or a checks file that does
-  not read, a refusal (the output already holds a candidate or a ledger, a
-  SHA that is not full), and an unavailable judge, each exit non-zero with
+  `excluded` and printed, and not kept. A manifest, a checks file or an
+  attestations file that does not read, a refusal (the output already holds
+  a candidate or a ledger, a SHA that is not full), and an unavailable
+  judge, each exit non-zero with
   why, and nothing is written.
   """
 
@@ -34,6 +41,7 @@ defmodule Mix.Tasks.AshAcceptance.Certify do
     commit: :string,
     tree_id: :string,
     checks: :string,
+    attestations: :string,
     specs: :string,
     journeys: :string
   ]
@@ -68,6 +76,7 @@ defmodule Mix.Tasks.AshAcceptance.Certify do
            commit: opts[:commit],
            tree_id: opts[:tree_id],
            checks: opts[:checks],
+           attestations: opts[:attestations],
            specs: modules(opts[:specs]),
            journeys: modules(opts[:journeys])
          ) do

@@ -48,6 +48,8 @@ defmodule AshAcceptance.DeclaredAttestationTest do
          "is for version 2, not version 1"},
         {"names a version that is not a number", %{"by" => "qa", "version" => "1"},
          "names no version"},
+        {"is for other wording", %{"by" => "qa", "wording_hash" => String.duplicate("0", 64)},
+         "is for other wording"},
         {"is not a map", "qa", "is not a map"}
       ] do
     test "an attestation that #{label} is set aside, and the criterion is insufficient" do

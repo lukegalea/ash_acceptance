@@ -441,6 +441,20 @@ is for another version or other wording, is set aside: the criterion is judged
 as if there were none, and its reasons say why. Changing the wording needs a
 new attestation.
 
+To write an entry without hand-computing the hash, use the attest task. It
+reads the declared criteria and fills in the criterion's current version and
+`wording_hash` for you, merging into the file and keeping the other
+criteria's entries:
+
+```
+mix ash_acceptance.attest CRITERION_ID --by NAME [--at ISO8601] --out FILE
+```
+
+A criterion that is not declared, or is not declared with `attested by:`,
+refuses. The file it writes is what `mix ash_acceptance.certify
+--attestations PATH` reads and what `AshAcceptance.Compile.run/4`'s
+`attestations:` takes.
+
 ## Certifying a candidate
 
 A person reviews, decides, waives and signs; the host stores the rows and

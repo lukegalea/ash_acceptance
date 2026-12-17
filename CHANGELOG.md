@@ -3,6 +3,19 @@
 ## 0.1.0 (unreleased)
 
 First version.
+- `mix ash_acceptance.attest CRITERION_ID --by NAME [--at ISO8601] --out FILE` writes the
+  attestation entry for a declared `attested` criterion as it stands now — attester, the
+  criterion's current version and `Compile.wording_hash/1` of its current wording — merging
+  into `--out` and keeping the other criteria's entries. An unknown id, a criterion not
+  declared `attested by:`, a blank attester and an `--out` file that does not read each
+  refuse, and nothing is written.
+- `mix ash_acceptance.certify --attestations PATH` and `Certify.compile/2`'s `attestations:`
+  (a path or a map) take that file: an attested criterion whose attestation applies is
+  `attested`, with the attestation recorded in the candidate; one set aside (no attester,
+  another version, other wording) is `insufficient` with the reason. A file that does not
+  read refuses the compile and nothing is written.
+- A declared `attested` criterion's attestation that names a `wording_hash` is now bound to
+  the criterion's wording: other wording is set aside, as for prose criteria.
 - Host check criteria (`check suite:`) backed by recorded ExUnit formatter output,
   and criterion `procedure:` steps exported with generated `.sdlc` YAML. A missing
   check result is `insufficient`; a failure is `not_met`.

@@ -817,10 +817,11 @@ defmodule AshAcceptance.Compile do
     do: {:set_aside, "the recorded attestation is not a map (#{inspect(other)})"}
 
   # A declared `attested` criterion's attestation applies only when it names
-  # who attests and, when it names a version, is for the criterion's version.
-  # Otherwise it is set aside with the reason and the criterion stays
-  # insufficient: an attestation that cannot say who vouched, or vouched for
-  # another version, is no attestation.
+  # who attests and, when it names a version or a wording hash, is for the
+  # criterion's version and wording. Otherwise it is set aside with the
+  # reason and the criterion stays insufficient: an attestation that cannot
+  # say who vouched, or vouched for another version or other wording, is no
+  # attestation.
   defp declared_attestation(_ir, nil), do: Verdict.attested(nil)
 
   defp declared_attestation(ir, %{} = attestation) do
@@ -838,8 +839,18 @@ defmodule AshAcceptance.Compile do
           "the recorded attestation is for version #{a["version"]}, not version #{ir["version"]}"
         )
 
+      Map.has_key?(a, "wording_hash") and a["wording_hash"] != wording_hash(ir["wording"]) ->
+        set_aside_attestation(
+          "the recorded attestation is for other wording than the criterion's"
+        )
+
       true ->
-        Verdict.attested(a)
+        a
+        |> Verdict.attested()
+        |> Map.put(
+          "attestation",
+          Map.take(a, ["by", "at", "version", "wording_hash"])
+        )
     end
   end
 

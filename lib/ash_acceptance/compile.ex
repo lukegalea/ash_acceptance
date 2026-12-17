@@ -324,14 +324,13 @@ defmodule AshAcceptance.Compile do
     record_criteria = opts[:record_criteria] || []
     check_results = opts[:checks] || []
 
-    judge_needed? = judge_needed?(declared, journeys, prose, opts[:attestations] || %{})
-
-    with {:ok, checks} <- Checks.normalize(check_results),
+    with {:ok, now} <- now(opts[:now]),
+         judge_needed? = judge_needed?(declared, journeys, prose, opts[:attestations] || %{}, now),
+         {:ok, checks} <- Checks.normalize(check_results),
          {:ok, judge} <- judge(opts[:judge], judge_needed?),
          :ok <- prose_ids(prose, declared),
          :ok <- agent_ids(agent, prose, declared),
          :ok <- record_criterion_ids(record_criteria, agent, prose, declared),
-         {:ok, now} <- now(opts[:now]),
          {:ok, collected} <- Collect.collect(runs, tree, journeys),
          {:ok, agents} <- collect_agent_runs(opts[:agent_runs] || [], tree),
          {:ok, records} <- collect_evidence_records(opts[:evidence_records] || [], now),
@@ -395,7 +394,7 @@ defmodule AshAcceptance.Compile do
   # Whether any criterion is asked of the judge: an observed one that is not
   # deterministic (retired, attested, unreachable and host-check criteria are not
   # asked), or a prose one no attestation settles.
-  defp judge_needed?(declared, journeys, prose, attestations) do
+  defp judge_needed?(declared, journeys, prose, attestations, now) do
     observed? =
       declared
       |> Plan.plan(journeys)
@@ -408,7 +407,7 @@ defmodule AshAcceptance.Compile do
     observed? or
       Enum.any?(
         prose,
-        &(not match?({:ok, _}, prose_attestation(&1, attestations[&1["id"]], DateTime.utc_now())))
+        &(not match?({:ok, _}, prose_attestation(&1, attestations[&1["id"]], now)))
       )
   end
 
@@ -874,7 +873,9 @@ defmodule AshAcceptance.Compile do
         |> Verdict.attested()
         |> Map.put(
           "attestation",
-          Map.take(a, ["by", "at", "version", "wording_hash"])
+          a
+          |> Map.take(["by", "at", "version", "wording_hash"])
+          |> Map.reject(fn {_k, v} -> is_nil(v) end)
         )
     end
   end
@@ -886,7 +887,7 @@ defmodule AshAcceptance.Compile do
   # read as ISO8601, or whose time is after the compile, does not apply.
   defp time_set_aside(nil, _now), do: nil
 
-  defp time_set_aside(at, now) do
+  defp time_set_aside(at, now) when is_binary(at) do
     case DateTime.from_iso8601(at) do
       {:ok, at, _} ->
         if DateTime.compare(at, now) == :gt,
@@ -896,6 +897,9 @@ defmodule AshAcceptance.Compile do
         "the recorded attestation names a time that does not read as ISO8601"
     end
   end
+
+  defp time_set_aside(_other, _now),
+    do: "the recorded attestation names a time that does not read as ISO8601"
 
   defp set_aside_attestation(reason) do
     Map.update!(Verdict.attested(nil), "reasons", &(&1 ++ [reason <> ", so it does not apply"]))

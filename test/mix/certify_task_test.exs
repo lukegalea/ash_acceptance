@@ -236,6 +236,41 @@ defmodule Mix.Tasks.AshAcceptanceCertifyTest do
     assert Enum.any?(criterion["reasons"], &String.contains?(&1, "is for other wording"))
   end
 
+  test "an attestation whose at is not text is set aside, without a crash", %{
+    root: root,
+    runs: runs,
+    out: out
+  } do
+    RunDirs.write(runs, revoke("en"))
+    attestations = Path.join(root, "attestations.json")
+
+    wording_hash =
+      AshAcceptance.Compile.wording_hash(
+        AshAcceptance.Test.Evidence.declared()["OFF-1/AC-4"].ir["wording"]
+      )
+
+    File.write!(
+      attestations,
+      Jason.encode!(%{
+        "OFF-1/AC-4" => %{
+          "by" => "hari",
+          "version" => 1,
+          "wording_hash" => wording_hash,
+          "at" => 5
+        }
+      })
+    )
+
+    Mix.Task.rerun("ash_acceptance.certify", args(runs, out) ++ ["--attestations", attestations])
+
+    candidate =
+      out |> Path.join("candidate.json") |> File.read!() |> Jason.decode!()
+
+    criterion = Enum.find(candidate["criteria"], &(&1["id"] == "OFF-1/AC-4"))
+    assert criterion["verdict"] == "insufficient"
+    assert Enum.any?(criterion["reasons"], &String.contains?(&1, "does not read as ISO8601"))
+  end
+
   test "an attestations file that does not read exits non-zero, and nothing is written",
        %{root: root, runs: runs, out: out} do
     RunDirs.write(runs, revoke("en"))

@@ -48,21 +48,7 @@ defmodule Mix.Tasks.AshAcceptance.Attest do
       )
 
   defp specs(nil), do: Specs.declared()
-  defp specs(names), do: Specs.declared(modules(names))
-
-  defp modules(names) do
-    names
-    |> String.split(",")
-    |> Enum.map(&String.trim/1)
-    |> Enum.reject(&(&1 == ""))
-    |> Enum.map(&module!/1)
-  end
-
-  defp module!(name) do
-    if Regex.match?(~r/\A[A-Z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)*\z/, name),
-      do: String.to_atom("Elixir." <> name),
-      else: Mix.raise("ash_acceptance.attest: #{inspect(name)} is not a module name")
-  end
+  defp specs(names), do: Specs.declared(Mix.AshAcceptance.modules(names))
 
   defp attest(id, opts) do
     Mix.Task.run("compile")

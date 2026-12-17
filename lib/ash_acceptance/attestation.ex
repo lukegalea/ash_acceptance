@@ -38,13 +38,14 @@ defmodule AshAcceptance.Attestation do
     end
   end
 
-  # A JSON object may name the same criterion twice; Jason keeps the last, so
-  # a signer would not see it. Read it once with the keys' order kept and
-  # refuse a duplicate, then read it plainly.
+  # An object may name the same key twice; Jason keeps the first of a
+  # duplicated key, so a signer would not see the other. Read once with the
+  # objects' order kept, refuse any duplicated key at any level, then read
+  # plainly.
   defp decode(bytes) do
     case Jason.decode(bytes, objects: :ordered_objects) do
-      {:ok, %Jason.OrderedObject{values: pairs}} ->
-        with :ok <- duplicates(pairs),
+      {:ok, %Jason.OrderedObject{} = ordered} ->
+        with :ok <- no_duplicate_keys(ordered),
              {:ok, entries} <- Jason.decode(bytes),
              :ok <- entries(entries) do
           {:ok, entries}
@@ -58,23 +59,38 @@ defmodule AshAcceptance.Attestation do
     end
   end
 
-  defp duplicates(pairs) do
-    case Enum.frequencies_by(pairs, fn {key, _} -> key end)
-         |> Enum.find(fn {_key, count} -> count > 1 end) do
+  defp no_duplicate_keys(%Jason.OrderedObject{values: pairs}) do
+    pairs
+    |> Enum.frequencies_by(fn {key, _} -> key end)
+    |> Enum.find(fn {_key, count} -> count > 1 end)
+    |> case do
       nil ->
-        :ok
+        Enum.find_value(pairs, fn {_key, value} -> nested_duplicate(value) end) || :ok
 
       {key, _count} ->
-        {:error, "attestations file names criterion #{inspect(key)} more than once"}
+        {:error, "attestations file names #{inspect(key)} more than once"}
     end
   end
 
+  defp no_duplicate_keys(_other), do: :ok
+
+  defp nested_duplicate(%Jason.OrderedObject{} = object) do
+    case no_duplicate_keys(object) do
+      :ok ->
+        Enum.find_value(object.values, fn {_key, value} -> nested_duplicate(value) end)
+
+      error ->
+        error
+    end
+  end
+
+  defp nested_duplicate(list) when is_list(list), do: Enum.find_value(list, &nested_duplicate/1)
+  defp nested_duplicate(_other), do: nil
+
   defp entries(json) when is_map(json) do
-    if Enum.all?(json, fn {_id, entry} ->
-         is_map(entry) or is_struct(entry, Jason.OrderedObject)
-       end),
-       do: :ok,
-       else: {:error, "attestations file must be a JSON object of criterion id => attestation"}
+    if Enum.all?(json, fn {_id, entry} -> is_map(entry) end),
+      do: :ok,
+      else: {:error, "attestations file must be a JSON object of criterion id => attestation"}
   end
 
   defp entries(_other),
@@ -108,7 +124,8 @@ defmodule AshAcceptance.Attestation do
             {:error, "--by must name who attests"}
 
           bad_at?(opts[:at]) ->
-            {:error, "--at must be an ISO8601 time (got #{inspect(opts[:at])})"}
+            {:error,
+             "--at must be an ISO8601 time not later than now (got #{inspect(opts[:at])})"}
 
           true ->
             {:ok,
@@ -125,8 +142,12 @@ defmodule AshAcceptance.Attestation do
 
   defp bad_at?(nil), do: false
 
-  defp bad_at?(at),
-    do: not match?({:ok, _, _}, DateTime.from_iso8601(at))
+  defp bad_at?(at) do
+    case DateTime.from_iso8601(at) do
+      {:ok, at, _} -> DateTime.compare(at, DateTime.utc_now()) == :gt
+      {:error, _} -> true
+    end
+  end
 
   @doc """
   Merges `entries` into the attestations file at `path`: entries already in

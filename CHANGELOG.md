@@ -17,7 +17,11 @@ First version.
 - A declared `attested` criterion's attestation is now bound like a prose one: it must name
   who attests, the criterion's `version` and its wording's `wording_hash`, and may name an
   `at` — which must read as ISO8601 and be no later than the compile. Anything else is set
-  aside with the reason, and the criterion stays `insufficient`.
+  aside with the reason, and the criterion stays `insufficient`. Prose attestations are
+  held to the same time rules: a prose attestation that does not apply no longer reads as
+  settled, so a compile that would have judged it still needs its judge. The old
+  date-only example (`%{"by" => "qa", "at" => "2026-12-01"}` with no version or wording
+  hash) is now set aside.
 - Host check criteria (`check suite:`) backed by recorded ExUnit formatter output,
   and criterion `procedure:` steps exported with generated `.sdlc` YAML. A missing
   check result is `insufficient`; a failure is `not_met`.

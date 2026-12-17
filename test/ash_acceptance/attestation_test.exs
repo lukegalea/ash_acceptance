@@ -26,6 +26,11 @@ defmodule AshAcceptance.AttestationTest do
            }
   end
 
+  test "an --at in the future refuses" do
+    assert {:error, reason} = entry(by: "hari", at: "2100-01-01T00:00:00Z")
+    assert reason =~ "--at must be an ISO8601 time not later than now"
+  end
+
   test "entry without --at leaves the time out" do
     {:ok, entry} = entry(by: "hari")
     refute Map.has_key?(entry, "at")
@@ -73,6 +78,12 @@ defmodule AshAcceptance.AttestationTest do
     File.write!(path, Jason.encode!(%{@id => "hari"}))
     assert {:error, reason} = Attestation.load(path)
     assert reason =~ "must be a JSON object"
+
+    # A duplicate key inside an entry is refused too, not silently resolved.
+    File.write!(path, ~s({"#{@id}": {"by": "hari", "by": "mallory"}}))
+
+    assert {:error, reason} = Attestation.load(path)
+    assert reason =~ "more than once"
 
     File.rm!(path)
     assert {:error, reason} = Attestation.load(path)

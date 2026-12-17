@@ -79,6 +79,9 @@ defmodule AshAcceptance.DeclaredAttestationTest do
         {"names a time that is not ISO8601",
          %{"by" => "qa", "version" => 1, "wording_hash" => @hash, "at" => "yesterday"},
          "does not read as ISO8601"},
+        {"names a time that is not text",
+         %{"by" => "qa", "version" => 1, "wording_hash" => @hash, "at" => 5},
+         "does not read as ISO8601"},
         {"is not a map", "qa", "is not a map"}
       ] do
     test "an attestation that #{label} is set aside, and the criterion is insufficient" do
@@ -104,5 +107,31 @@ defmodule AshAcceptance.DeclaredAttestationTest do
 
     assert c["verdict"] == "insufficient"
     assert Enum.any?(c["reasons"], &String.contains?(&1, "dated after the compile"))
+  end
+
+  # The time the compile runs at comes from `now:`, once: an attestation dated
+  # after it does not apply even when a judge would not otherwise be needed.
+  test "an attestation dated before a later compile applies, and no judge is needed" do
+    {:ok, judge} = Judge.load(StubJudge.config(ledger: [pid: self()]))
+
+    {:ok, candidate} =
+      Compile.run(declared(), journeys(), [revoke("en"), revoke("fr")],
+        tree: tree(),
+        judge: judge,
+        world: @world,
+        attestations: %{@id => %{"by" => "qa", "version" => 1, "wording_hash" => @hash}},
+        now: ~U[2030-01-01 00:00:00Z]
+      )
+
+    c = Enum.find(candidate.criteria, &(&1["id"] == @id))
+    assert c["verdict"] == "attested"
+  end
+
+  test "an entry whose at is not text is set aside, and does not crash the plan check" do
+    c =
+      compile(%{"by" => "qa", "version" => 1, "wording_hash" => @hash, "at" => %{"year" => 2026}})
+
+    assert c["verdict"] == "insufficient"
+    assert Enum.any?(c["reasons"], &String.contains?(&1, "does not read as ISO8601"))
   end
 end

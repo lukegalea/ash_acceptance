@@ -77,8 +77,8 @@ defmodule Mix.Tasks.AshAcceptance.Certify do
            tree_id: opts[:tree_id],
            checks: opts[:checks],
            attestations: opts[:attestations],
-           specs: modules(opts[:specs]),
-           journeys: modules(opts[:journeys])
+           specs: Mix.AshAcceptance.modules(opts[:specs]),
+           journeys: Mix.AshAcceptance.modules(opts[:journeys])
          ) do
       {:ok, result} ->
         Mix.shell().info(format(result))
@@ -120,23 +120,5 @@ defmodule Mix.Tasks.AshAcceptance.Certify do
 
     "ash_acceptance.certify: excluded #{run["run_id"]} #{run["journey"]} " <>
       "(#{run["locale"]}): #{codes}"
-  end
-
-  defp modules(nil), do: nil
-
-  defp modules(names) do
-    names
-    |> String.split(",")
-    |> Enum.map(&String.trim/1)
-    |> Enum.reject(&(&1 == ""))
-    |> Enum.map(&module!/1)
-  end
-
-  defp module!(name) do
-    if Regex.match?(~r/\A[A-Z][A-Za-z0-9_]*(\.[A-Z][A-Za-z0-9_]*)*\z/, name),
-      # The `Elixir.` prefix: a bare `String.to_atom/1` would build the
-      # unprefixed atom, which is never a module.
-      do: String.to_atom("Elixir." <> name),
-      else: Mix.raise("ash_acceptance.certify: #{inspect(name)} is not a module name")
   end
 end

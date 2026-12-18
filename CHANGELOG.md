@@ -10,6 +10,36 @@ First version.
   not declared `attested by:`, a retired criterion, a blank attester, a `--at` that is not
   ISO8601 and an `--out` file that does not read each refuse, and nothing is written. The file
   it reads may not name a criterion twice.
+- A step that goes on past the interaction an observe block observes after is no longer read as
+  that screen. The step's snapshot is taken when the step ends: a step that searched and then
+  clicked through to a record was read as the search's results, which gave false `out` facts
+  (and could give false `in` ones). Now:
+  - the act and each `after` interaction are still the first match, in order, and an `after`
+    interaction is matched only in a step taken as the criterion's role (before, another
+    persona's later step could be the one read);
+  - a block reads a step that "ends on its screen" when the last interaction the step performs
+    is the block's last one (the act, with no `after`; a later repeat of it counts, and is
+    checked as performed too: `open, fill, open` with the second `open` failed is `out`);
+  - in a step that goes on, a failed act or `after` interaction is still `out`, but `rows`,
+    `cell`, `text` and `untranslated` are `unknown` there, and the block's `judged`
+    observations are not asked over that step's atoms (a locale whose steps all go on is
+    `insufficient` for them). Expectation-backed observations are unaffected;
+  - such a step is, for the rest of the compile, any other step of its surface: the
+    `untranslated` contradiction search and the judge's contradiction search read it, so
+    untranslated text on it is still `not_met`;
+  - accepted limit: for `rows`, `cell` and `text`, a contradiction that shows only on the
+    snapshot of a step that goes on is not seen, and another run that ends on the screen and
+    passes makes the criterion `met`. That snapshot cannot be told from the false `out` this
+    removes. The same holds for a step whose closing repeat (or `after` interaction) was never
+    attempted: its observations are `unknown`, and a clean run makes the criterion `met`; such
+    a step, like one that goes on, is read by the contradiction searches and not by the judge
+    for the block (untranslated text on it is still `not_met`);
+  - the plan reports, per candidate and block, the step read and whether it ends on the
+    block's screen (`reads`, `ends_step`), and its format is 2 (`Plan.plan_format/0`, the
+    candidate's `versions.plan_format`), so candidates compiled under the old rule are told
+    apart;
+  - a plan whose blocks are each located after some candidate, but none after all, is
+    `unreachable` (`missing after`), where it raised before.
 - `mix ash_acceptance.certify --world MODULE` passes the host's `AshAcceptance.Evidence.World`
   through to the compile (`Certify.compile/2`'s `world:` already took it; the task had no way
   to name one, so a certifying run from the task read every fixture as unknown and every

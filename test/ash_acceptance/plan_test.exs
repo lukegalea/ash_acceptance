@@ -65,6 +65,119 @@ defmodule AshAcceptance.PlanTest do
            } = only(report)
   end
 
+  describe "where a block reads, and whether that step ends on its screen" do
+    defp settled_journeys(only) do
+      {:ok, journeys} = AshJourneys.Lock.declared([AshAcceptance.Test.SettledJourneys])
+      Map.filter(journeys, fn {_id, %{ir: ir}} -> ir["id"] in only end)
+    end
+
+    defp reads(entry, journey) do
+      Enum.find(entry["candidates"], &(&1["journey"] == journey))["reads"]
+    end
+
+    @after_fill "as :tenant_admin\nact open: :people\nobserve after: [fill: {:people, \"form.create\"}] do\n"
+
+    test "the first fill is read, and the plan says whether its step ends on it" do
+      entry =
+        only(
+          plan(criterion(@after_fill <> "  text includes: \"People\"\nend"),
+            journeys: settled_journeys(["fill_then_submit", "open_then_fill"])
+          )
+        )
+
+      assert entry["status"] == "reachable"
+
+      assert [%{"block" => 0, "step" => "fill_and_submit", "ends_step" => false}] =
+               reads(entry, "fill_then_submit")
+
+      assert [%{"block" => 0, "step" => "look_and_fill", "ends_step" => true}] =
+               reads(entry, "open_then_fill")
+    end
+
+    test "an after interaction is matched only in a step taken as the criterion's role" do
+      # The member's later fill is not the admin's screen: the admin's own fill
+      # is read, and its step goes on to submit.
+      entry =
+        only(
+          plan(criterion(@after_fill <> "  text includes: \"People\"\nend"),
+            journeys: settled_journeys(["admin_then_member"])
+          )
+        )
+
+      assert [%{"step" => "admin_adds", "ends_step" => false}] =
+               reads(entry, "admin_then_member")
+
+      # Where only a member fills, no admin step is followed by a fill.
+      report =
+        plan(criterion(@after_fill <> "  text includes: \"People\"\nend"),
+          journeys: settled_journeys(["admin_opens_member_fills"])
+        )
+
+      assert %{"status" => "unreachable", "missing" => [missing]} = only(report)
+      assert missing["dimension"] == "after"
+      assert missing["detail"] =~ "in a step taken as the criterion's role"
+    end
+
+    test "blocks each located after another candidate, none after all, are unreachable and named" do
+      body = """
+      as :tenant_admin
+      act open: :people
+      observe after: [fill: {:people, "form.create"}] do
+        lands_on :people
+      end
+      observe after: [submit: {:people, "form.create"}] do
+        lands_on :people
+      end
+      """
+
+      report =
+        plan(criterion(body), journeys: settled_journeys(["open_then_fill", "open_then_submit"]))
+
+      assert %{"status" => "unreachable", "missing" => [missing]} = only(report)
+      assert missing["dimension"] == "after"
+      assert missing["detail"] =~ "by every block's interactions"
+    end
+
+    test "a block with no after and one with an after: the candidate that locates both" do
+      body = """
+      as :tenant_admin
+      act open: :people
+      observe do
+        text includes: "People"
+      end
+      observe after: [fill: {:people, "form.create"}] do
+        lands_on :people
+      end
+      """
+
+      entry =
+        only(plan(criterion(body), journeys: settled_journeys(["open_then_fill", "open_only"])))
+
+      assert %{"status" => "reachable", "candidates" => [%{"journey" => "open_then_fill"} = c]} =
+               entry
+
+      assert [
+               %{"block" => 0, "step" => "look_and_fill", "ends_step" => false},
+               %{"block" => 1, "step" => "look_and_fill", "ends_step" => true}
+             ] = c["reads"]
+    end
+
+    test "a step that performs the act again last ends on it" do
+      entry =
+        only(
+          plan(
+            criterion(
+              "as :tenant_admin\nact open: :people\nobserve do\n  text includes: \"People\"\nend"
+            ),
+            journeys: settled_journeys(["open_fill_open"])
+          )
+        )
+
+      assert [%{"step" => "start_then_reopen", "ends_step" => true}] =
+               reads(entry, "open_fill_open")
+    end
+  end
+
   test "zero candidates is unreachable, naming the interaction no step performs" do
     report =
       plan(

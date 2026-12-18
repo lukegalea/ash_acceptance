@@ -15,6 +15,27 @@ defmodule AshAcceptance.Evidence.Observe do
   taken once the step's last entry was done, and the step's own expectation
   results.
 
+  The act and each `after` interaction are the first match, in order, and an
+  `after` interaction is only matched in a step taken as the criterion's role
+  (`as`): another persona's step is never read as this one's screen.
+
+  A step's snapshot is the screen the block observes only when the step ends
+  on it: when the last interaction the step performs is the one the block
+  observes after (the act, for a block with no `after`; the same interaction
+  again counts, so `open, fill, open` ends on `open`, and that last `open`
+  must have been performed too). A step that goes on (a search, then a click
+  through to a record) has a snapshot of where it went. There, the act and
+  `after` interactions are still checked (one recorded as failed is `out`),
+  but `rows`, `cell`, `text` and `untranslated` are `unknown`: the snapshot is
+  not read as the block's screen, so it neither supports nor contradicts the
+  block. For the rest of the compile (`AshAcceptance.Compile`) such a step is
+  like any other step of its surface: the judge does not read its atoms for
+  the block's `judged` observations, and the contradiction search
+  (`untranslated`, and the judge's) does read it. Expectation-backed
+  observations (`lands_on`, `record`, `request`, `served`, `visible`,
+  `acknowledged`) read the step's own expectations and captures, and are
+  evaluated as before.
+
   The act, and each `after` interaction, must have been performed in that run:
   one recorded as failed makes every observation of the block `out` (a first
   attempt that failed is evidence against the criterion); one not recorded
@@ -96,17 +117,25 @@ defmodule AshAcceptance.Evidence.Observe do
   Where observe block `block` of criterion IR `ir` reads, in journey IR
   `journey` from candidate step `step` (`default_app`: the spec's default app,
   `nil` for a spec about one app): `{:ok, %{act: {step, node}, after:
-  [{step, node}], reads: step}}`, or `:error` when the act or an `after`
-  interaction is not found in order.
+  [{step, node}], reads: step, ends_step: boolean, closing: [{step, node}]}}`,
+  or `:error` when the act or an `after` interaction is not found in order.
+  `after` interactions are only matched in steps taken as the criterion's
+  role. `ends_step` is whether the step read ends on the block's last
+  interaction, so its snapshot is the screen after it (see the moduledoc);
+  `closing` is that last interaction when it is a later repeat of the one
+  located (`open, fill, open`), which must have been performed too.
   """
   @spec locate(map(), map(), map(), String.t(), String.t() | nil) :: {:ok, map()} | :error
   def locate(ir, block, journey, step, default_app \\ nil) do
+    roles = Map.new(journey["personas"] || [], &{&1["name"], &1["role"]})
+
     nodes =
       for s <- journey["steps"], {node, index} <- Enum.with_index(s["body"]) do
-        %{step: s["name"], index: index, node: node, app: s["app"]}
+        %{step: s["name"], index: index, node: node, app: s["app"], role: roles[s["as"]]}
       end
 
     app = AshAcceptance.Plan.block_app(ir, block, default_app)
+    sequence = block["after"] || []
 
     with at when at != nil <-
            Enum.find_index(
@@ -114,8 +143,9 @@ defmodule AshAcceptance.Evidence.Observe do
              &(&1.step == step and &1.app == ir["app"] and
                  AshAcceptance.Plan.performs?(&1.node, ir["act"]))
            ),
-         rest = nodes |> Enum.drop(at + 1) |> Enum.filter(&(&1.app == app)),
-         {:ok, afters} <- follow(block["after"] || [], rest, []) do
+         rest =
+           nodes |> Enum.drop(at + 1) |> Enum.filter(&(&1.app == app and &1.role == ir["as"])),
+         {:ok, afters} <- follow(sequence, rest, []) do
       act = Enum.at(nodes, at)
 
       reads =
@@ -124,7 +154,28 @@ defmodule AshAcceptance.Evidence.Observe do
           {s, _} -> s
         end
 
-      {:ok, %{act: {act.step, act.index}, after: afters, reads: reads}}
+      wanted = List.last(sequence) || ir["act"]
+      located = List.last(afters) || {act.step, act.index}
+
+      {ends_step, closing} =
+        case last_interaction(nodes, reads) do
+          %{} = last ->
+            if AshAcceptance.Plan.performs?(last.node, wanted),
+              do: {true, Enum.reject([{last.step, last.index}], &(&1 == located))},
+              else: {false, []}
+
+          nil ->
+            {false, []}
+        end
+
+      {:ok,
+       %{
+         act: {act.step, act.index},
+         after: afters,
+         reads: reads,
+         ends_step: ends_step,
+         closing: closing
+       }}
     else
       _ -> :error
     end
@@ -139,13 +190,24 @@ defmodule AshAcceptance.Evidence.Observe do
       else: follow(wanted, nodes, acc)
   end
 
+  # The last interaction step `step` performs, or `nil`.
+  defp last_interaction(nodes, step) do
+    kinds = Enum.map(AshAcceptance.Vocabulary.interaction_kinds(), &Atom.to_string/1)
+    nodes |> Enum.filter(&(&1.step == step and &1.node["type"] in kinds)) |> List.last()
+  end
+
+  # Observations that read the step's end-of-step snapshot.
+  @screen_types ~w(rows cell text untranslated)
+
   # --- evaluating ------------------------------------------------------------------
 
   @doc """
   The facts of block `block_index` of a criterion over the evidence steps of
   one run: `reads` is the step it reads (`Collect.Step`), `performed` the
   `{step, node}` interactions that must have been performed, with the run's
-  evidence steps by name to check them in.
+  evidence steps by name to check them in. `ends_step` (`locate/5`'s): when
+  `false`, the observations that read the snapshot are `unknown` (once the
+  interactions are known to have been performed; a failed one is `out` first).
   """
   @spec block(
           env(),
@@ -155,19 +217,30 @@ defmodule AshAcceptance.Evidence.Observe do
           [{String.t(), non_neg_integer()}],
           %{
             String.t() => Collect.Step.t()
-          }
+          },
+          boolean()
         ) :: [Fact.t()]
-  def block(env, block_index, block, reads, performed, run_steps) do
+  def block(env, block_index, block, reads, performed, run_steps, ends_step \\ true) do
     gate = performed(performed, run_steps)
 
     block["observations"]
     |> Enum.with_index()
     |> Enum.reject(fn {o, _} -> o["type"] == "judged" end)
     |> Enum.map(fn {o, index} ->
+      unread? = not ends_step and o["type"] in @screen_types
+
       {partition, reason, atoms} =
         case gate do
-          :ok -> evaluate(o, reads, env)
-          {partition, reason, atoms} -> {partition, reason, atoms}
+          :ok when unread? ->
+            {:unknown,
+             "step #{reads.name} goes on past the interaction this block observes after, " <>
+               "so its snapshot is not that screen", []}
+
+          :ok ->
+            evaluate(o, reads, env)
+
+          {partition, reason, atoms} ->
+            {partition, reason, atoms}
         end
 
       fact(env, block_index, index, o, reads, partition, reason, atoms)
@@ -208,7 +281,8 @@ defmodule AshAcceptance.Evidence.Observe do
     }
   end
 
-  defp performed(performed, run_steps) do
+  @doc false
+  def performed(performed, run_steps) do
     Enum.reduce_while(performed, :ok, fn {step, node}, :ok ->
       case run_steps[step] do
         nil ->

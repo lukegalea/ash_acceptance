@@ -187,7 +187,40 @@ journeys of `config :ash_journeys, journeys: [...]`. A step is a candidate when
 its journey may evidence acceptance, it is taken as the criterion's role, its
 world binds the criterion's fixtures (and clock), it performs the criterion's
 `act`, any `observe after:` interactions follow it, and its journey runs in the
-criterion's locales and stacks.
+criterion's locales and stacks. The act and each `after` interaction are the
+first match, in order; an `after` interaction is matched only in a step taken as
+the criterion's role, never another persona's.
+
+Each candidate names, per observe block, the step it reads and whether that
+step ends on the block's screen (`reads`, `ends_step`): whether the last
+interaction the step performs is the block's last one (the act, with no
+`after`; a later repeat of it counts, and must have been performed too). A step
+that searches and then clicks through to a record has a snapshot of the record,
+not of the search. In a step that goes on:
+
+* the act and `after` interactions are still checked: one recorded as failed
+  makes the block `out`;
+* the block's `rows`, `cell`, `text` and `untranslated` observations are
+  `unknown` there, and its `judged` observations are not asked over that
+  step's atoms (a locale where every such step goes on has a judged result of
+  `insufficient`): the snapshot is not the block's screen;
+* for the rest of the compile the step is any other step of its surface: the
+  `untranslated` contradiction search and the judge's contradiction search
+  read it, so untranslated text on it is still found.
+
+**Accepted limit.** For `rows`, `cell` and `text`, a contradiction that shows
+only on the snapshot of a step that goes on is not seen: when another run's
+step ends on the screen and passes, the criterion is `met`. The snapshot cannot
+tell that contradiction from the false `out` this rule removes (a later screen
+read as the block's). The same holds for a step whose closing repeat was never
+attempted (`open, fill, open` where the `fill` failed and the second `open`
+did not run): its observations are `unknown` (the interaction is unproven), and
+a clean run makes the criterion `met`. Such a step is not the block's screen
+for the judge either, and the contradiction searches read it. A criterion's snapshot observation is `met` in a locale
+only through a step that ends on its screen; end a journey step on the screen a
+criterion reads. Expectation-backed observations (`lands_on`, `record`,
+`request`, `served`, `visible`, `acknowledged`) read the step's own
+expectations and captures, and are unaffected.
 
 Each criterion is `reachable`, `partial` (some locale or stack has no candidate,
 each listed), `unreachable` (no candidate; the report names the dimension where
@@ -307,8 +340,10 @@ below; a check result never substitutes for a journey observation.
 4. **Verdict** (`AshAcceptance.Verdict`): `met`, `not_met`, `insufficient`,
    `review`, `attested`, `unreachable` or `retired`. `not_met` outranks
    `insufficient`, which outranks `review`, which outranks `met`. A
-   contradiction in any first-attempt run dominates, and unknown is never a
-   pass.
+   contradiction in any first-attempt run dominates (except, for `rows`,
+   `cell` and `text`, one that shows only on the snapshot of a step that goes
+   on past the block's interaction: see the plan's accepted limit), and
+   unknown is never a pass.
 
 `AshAcceptance.Gate.check/2` reads a candidate and nothing else. It calls no
 model and no network. `insufficient` passes only with a written waiver.

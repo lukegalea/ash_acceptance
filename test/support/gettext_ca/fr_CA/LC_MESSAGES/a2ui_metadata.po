@@ -11,3 +11,14 @@ msgstr "Désactiver"
 
 msgid "Inactive"
 msgstr "Inactif"
+
+msgid "From a vendor's quote"
+msgstr ""
+
+msgctxt "verb"
+msgid "Apply"
+msgstr "Appliquer"
+
+msgctxt "noun"
+msgid "Apply"
+msgstr "Application"

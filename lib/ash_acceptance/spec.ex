@@ -86,7 +86,7 @@ defmodule AshAcceptance.Spec do
       world: [type: :atom, required: true, doc: "The host's `AshJourneys.World`."],
       gettext: [type: :atom, doc: "The host's `Gettext.Backend`."],
       gettext_locales: [
-        type: :keyword_list,
+        type: {:list, {:tuple, [:atom, :string]}},
         default: [],
         doc:
           "How a run's locale is filed in the backend's catalogs, as ash_journeys' option of the same name: `[fr: \"fr_CA\"]` reads a `fr` run's `t(msgid)` and `untranslated` from `fr_CA`. A locale not named is its own."
@@ -112,7 +112,7 @@ defmodule AshAcceptance.Spec do
       @persist {:world, world}
       @persist {:gettext, gettext}
       @persist {:gettext_locales,
-                Map.new(gettext_locales, fn {k, v} -> {to_string(k), to_string(v)} end)}
+                Map.new(gettext_locales, fn {k, v} -> {Atom.to_string(k), v} end)}
     end
   end
 

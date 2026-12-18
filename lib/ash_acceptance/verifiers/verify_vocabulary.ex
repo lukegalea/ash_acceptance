@@ -6,7 +6,8 @@ defmodule AshAcceptance.Verifiers.VerifyVocabulary do
 
     * the `surfaces:`, `personas:` and `world:` options name modules implementing
       `AshJourneys.SurfaceRegistry`, `AshJourneys.Persona` and `AshJourneys.World`,
-      and `gettext:`, when given, a Gettext backend;
+      and `gettext:`, when given, a Gettext backend, and each `gettext_locales:`
+      target a locale its catalogs hold that is not its source locale;
     * each `as` is a role the personas module declares (`roles/0`). A personas
       module that declares none cannot have a role checked, so naming one is an
       error;
@@ -46,7 +47,7 @@ defmodule AshAcceptance.Verifiers.VerifyVocabulary do
 
     host =
       Map.new(
-        [:surfaces, :personas, :world, :gettext, :apps, :default_app],
+        [:surfaces, :personas, :world, :gettext, :gettext_locales, :apps, :default_app],
         &{&1, Spark.Dsl.Verifier.get_persisted(dsl_state, &1)}
       )
       |> Map.update!(:apps, &(&1 || %{}))
@@ -97,7 +98,40 @@ defmodule AshAcceptance.Verifiers.VerifyVocabulary do
             else: ["gettext: #{inspect(backend)} must be a Gettext backend"]
       end
 
-    implemented ++ gettext
+    implemented ++ gettext ++ gettext_locales(host, gettext)
+  end
+
+  # Each `gettext_locales:` target is a locale the backend's catalogs hold, and
+  # not its source locale (whose msgids are their own text): a typo would make
+  # every observation of the run's locale unknown, the source locale would read
+  # untranslated English as French.
+  defp gettext_locales(%{gettext_locales: map}, _errors) when map in [nil, %{}], do: []
+
+  defp gettext_locales(%{gettext: nil}, _errors),
+    do: ["gettext_locales: names catalog locales, but the spec names no gettext: backend"]
+
+  defp gettext_locales(_host, [_ | _]), do: []
+
+  defp gettext_locales(%{gettext: backend, gettext_locales: map}, []) do
+    case AshAcceptance.Evidence.Catalog.load(backend) do
+      {:ok, catalog} ->
+        for {locale, target} <- Enum.sort(map),
+            problem = locale_problem(catalog, target),
+            do: "gettext_locales: #{locale}: #{inspect(target)} #{problem}"
+
+      {:error, reason} ->
+        ["gettext_locales: #{inspect(backend)}'s catalogs cannot be read: #{reason}"]
+    end
+  end
+
+  defp locale_problem(%{source: target}, target),
+    do: "is the source locale, whose msgids are their own text"
+
+  defp locale_problem(catalog, target) do
+    if Map.has_key?(catalog.locales, target),
+      do: nil,
+      else:
+        "is not a locale of the catalogs (they hold #{inspect(catalog.locales |> Map.keys() |> Enum.sort())})"
   end
 
   # Every app's registry is a surfaces module.

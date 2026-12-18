@@ -11,11 +11,20 @@ First version.
   ISO8601 and an `--out` file that does not read each refuse, and nothing is written. The file
   it reads may not name a criterion twice.
 - `use AshAcceptance.Spec, gettext_locales: [fr: "fr_CA"]` maps a run's locale to the catalog it
-  is filed in, as `use AshJourneys.Journeys`' option of the same name does. Before, a run in
-  `fr` against catalogs filed as `fr_CA` read every `t(msgid)` as having no translation
-  (`unknown`), and `untranslated` counted every msgid as untranslated (a false `out` on any
-  string that reads the same in both languages). A locale the catalogs do not hold is now
-  `unknown` for `untranslated`, never "every msgid untranslated".
+  is filed in, as `use AshJourneys.Journeys`' option of the same name does (an atom key and a
+  string value, else the spec does not compile; each target must be a locale the backend's
+  catalogs hold and not its source locale, a verifier error otherwise). Before, a run in `fr`
+  against catalogs filed as `fr_CA` read every `t(msgid)` as having no translation (`unknown`),
+  and `untranslated` found nothing untranslated in a locale the catalogs do not hold: a
+  vacuous `in`. That locale is now `unknown` for `untranslated` (the criterion is
+  `insufficient`). Reasons name the catalog locale read ("fr (catalog fr_CA)").
+- `untranslated` counts a msgid whose `msgstr` is missing or empty as untranslated, as the
+  catalog's moduledoc always said: a `for` filter dropped them, so an untranslated string with
+  an empty `msgstr`, shown in English, read as `in`.
+- A msgid with more than one translation by context (`msgctxt`), or a context left
+  untranslated, is `unknown` for `t(msgid)` (the catalog was keyed by msgid, and the last
+  context in the file won); `untranslated` counts it unless some context translates it as
+  itself.
 - A step that goes on past the interaction an observe block observes after is no longer read as
   that screen. The step's snapshot is taken when the step ends: a step that searched and then
   clicked through to a record was read as the search's results, which gave false `out` facts

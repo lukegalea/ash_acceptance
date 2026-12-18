@@ -3,6 +3,9 @@
 - A spec module uses `AshAcceptance.Spec` with the SAME `surfaces:`, `personas:`,
   `world:` and `gettext:` modules the host's journeys (`AshJourneys.Journeys`) use.
   Never give a spec its own copies: the point is that a rename fails both sides.
+  Give it the journeys' `gettext_locales:` too (`[fr: "fr_CA"]`): a run's locale is
+  read from the catalog that option names, and a spec without it reads a `fr` run's
+  `t(msgid)` and `untranslated` as `unknown`.
 - A criterion never names a journey, and a journey never names a criterion. Do not
   put journey ids or step names in criteria. Host test paths belong in `check.test`,
   never in `source` or `wording`; journey matches are computed by `mix ash_acceptance.plan`.

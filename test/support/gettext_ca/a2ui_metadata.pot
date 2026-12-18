@@ -9,3 +9,14 @@ msgstr ""
 
 msgid "Inactive"
 msgstr ""
+
+msgid "From a vendor's quote"
+msgstr ""
+
+msgctxt "verb"
+msgid "Apply"
+msgstr ""
+
+msgctxt "noun"
+msgid "Apply"
+msgstr ""

@@ -424,15 +424,15 @@ defmodule AshAcceptance.Plan do
 
   # Only what differs from "every block reads the candidate step, which ends on
   # it" is written out.
-  defp reads_text(reads) do
-    case for(
-           r <- reads,
-           do:
-             "block #{r["block"]} reads #{r["step"]}#{if r["ends_step"], do: "", else: " (goes on: its snapshot is unknown)"}"
-         ) do
-      [] -> ""
-      parts -> "; " <> Enum.join(parts, ", ")
-    end
+  defp reads_text(candidate, reads) do
+    parts =
+      for r <- reads,
+          r["step"] != candidate or not r["ends_step"],
+          do:
+            "block #{r["block"]} reads #{r["step"]}" <>
+              if(r["ends_step"], do: "", else: " (the step goes on past it)")
+
+    if parts == [], do: "", else: "; " <> Enum.join(parts, ", ")
   end
 
   @doc "The report as lines for a person."
@@ -455,7 +455,7 @@ defmodule AshAcceptance.Plan do
           for s <- c["candidates"],
               do:
                 "              <- #{s["journey"]} v#{s["version"]} step #{s["step"]} (#{Enum.join(s["locales"], ", ")})" <>
-                  reads_text(s["reads"] || [])
+                  reads_text(s["step"], s["reads"] || [])
 
         missing =
           for m <- c["missing"], do: "              missing #{m["dimension"]}: #{m["detail"]}"

@@ -85,7 +85,11 @@
   organisation has it enabled.
 - A judged result is `review` until a person certifies a band table
   (`AshAcceptance.Bands`). Do not lower `drop_at` or invent a band table to
-  turn `review` into `met`.
+  turn `review` into `met`. The person certifying writes it with
+  `mix ash_acceptance.bands`; pass it to `mix ash_acceptance.certify --bands
+  PATH`. Never write the file on that person's behalf, and never certify one
+  without them: `certified_by` is what the signed candidate says admitted
+  its judged results.
 - `AshAcceptance.Gate.check/2` reads a candidate only. Waive an `insufficient`
   criterion only with a written reason. `review`, `not_met` and `unreachable`
   cannot be waived.

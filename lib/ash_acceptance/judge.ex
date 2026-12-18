@@ -16,7 +16,9 @@ defmodule AshAcceptance.Judge do
   (`digest: "..."`). The settings: `timeout_ms` (each call, default 120 000),
   `recall_k` (stage 1, 50), `decide_k` (stage 3, 20), `shortlist_k` (stage 4, 6),
   `drop_at` (stage 3 drops an `irrelevant` answer at this probability, 0.85),
-  `band_table` (an `AshAcceptance.Bands` a person certified, else none).
+  `band_table` (an `AshAcceptance.Bands` a person certified, else none; a
+  certifying run may name one with `mix ash_acceptance.certify --bands PATH`,
+  which replaces this one).
 
   **Data stays where its host puts it.** The package names no endpoint: a host
   routes its own data to the endpoints its own configuration names, so one
@@ -298,6 +300,10 @@ defmodule AshAcceptance.Judge do
         "drop_at" => judge.drop_at
       },
       "band_table" => AshAcceptance.Bands.version(judge.band_table),
+      # Which table admitted the judged results, and who certified it when, for
+      # which model family: the version alone names it but does not say whose
+      # certification a signer is relying on.
+      "band_table_certification" => AshAcceptance.Bands.record(judge.band_table),
       "prompts" => AshAcceptance.Cascade.Prompts.versions()
     }
   end

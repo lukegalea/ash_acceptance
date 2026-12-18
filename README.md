@@ -504,6 +504,36 @@ refuses. The file it writes is what `mix ash_acceptance.certify
 --attestations PATH` reads and what `AshAcceptance.Compile.run/4`'s
 `attestations:` takes.
 
+#### Certifying the band table: mix ash_acceptance.bands
+
+A judged result is `review` until a person certifies a band table
+(`AshAcceptance.Bands`): then a stage-4 `supports` or `contradicts` citing a
+shortlisted atom is admitted as a fact, unless stage 3 answered the opposite
+for a cited atom at 0.5 or more. The person who certifies it writes the table
+as a file:
+
+```
+mix ash_acceptance.bands --version V --by NAME --family F [--at ISO8601] --out FILE
+```
+
+and a certifying run names it:
+
+```
+mix ash_acceptance.certify RUNS_DIR ... --bands FILE
+```
+
+The file is exactly `{"version", "certified_by", "certified_at", "family"}`
+(`certified_at` optional). A file without a version, a certifier or a family,
+with a `certified_at` that does not read or is later than now, with any other
+key, or that does not read at all, refuses the compile and nothing is
+written. `--bands` replaces any `band_table` the judge configuration names.
+The candidate records the table under `versions` → `judge` →
+`band_table_certification` (each admitted decision in the ledger carries its
+`band_table_version`), and the statement of a signed certification names it
+(`bandTableCertification`), so what was signed says whose table admitted the
+judged results. Like `--by` on an attestation, `certified_by` is free text:
+who may certify a table is decided by the flow that produces the file.
+
 ## Certifying a candidate
 
 A person reviews, decides, waives and signs; the host stores the rows and

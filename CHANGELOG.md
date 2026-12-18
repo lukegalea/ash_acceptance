@@ -3,6 +3,22 @@
 ## 0.1.0 (unreleased)
 
 First version.
+- `mix ash_acceptance.certify --bands PATH` (and `Certify.compile/2`'s `bands:`, a path or an
+  `AshAcceptance.Bands`) hands the judge the band table a person certified, in place of any
+  configured `band_table`; before, a certifying run could only take its table from
+  `config :ash_acceptance, :judge`, so a table certified for one ceremony could not be named for
+  it. A file that does not read, names another key or a key twice, lacks `version`,
+  `certified_by` or `family`, or has a `certified_at` that does not read or is later than the
+  compile's now, refuses the compile and nothing is written. The table is recorded in the
+  candidate (`versions.judge.band_table_certification`: version, certified_by, certified_at,
+  family), printed by the task, shown in the packet (and its manifest's `band_table`), and named
+  by the certification statement (`bandTableCertification`, checked by `verify_statement/3`).
+- `mix ash_acceptance.bands --version V --by NAME --family F [--at ISO8601] --out FILE` writes
+  that file atomically, replacing it; a blank field or a bad or future `--at` refuses, and
+  nothing is written. `AshAcceptance.Bands.load/2`, `from_json/2`, `record/1` and `to_json/1`
+  are the reader and writer both use.
+- `AshAcceptance.Bands.certified?/1` no longer counts a whitespace-only `version` or
+  `certified_by` as naming one.
 - `mix ash_acceptance.attest CRITERION_ID --by NAME [--at ISO8601] --out FILE [--specs M1,M2]`
   writes the attestation entry for a declared `attested` criterion as it stands now — attester,
   the criterion's current version and `Compile.wording_hash/1` of its current wording — merging

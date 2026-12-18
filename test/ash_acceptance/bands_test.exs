@@ -1,0 +1,145 @@
+defmodule AshAcceptance.BandsTest do
+  @moduledoc """
+  The band table: what a model's answer needs before it is admitted as a fact,
+  and the file a person certifies one with. Every case here is one a host
+  could get wrong into a false `met`.
+  """
+
+  use ExUnit.Case, async: true
+
+  alias AshAcceptance.Bands
+
+  @table %Bands{version: "bt-1", certified_by: "Hari (hsubramaniam)", family: "stub"}
+  @now ~U[2026-12-18 12:00:00Z]
+
+  defp decided(id, answer, p) do
+    rest = (1 - p) / 2
+
+    %{
+      id => %{
+        answer: answer,
+        probabilities:
+          Map.new(~w(supports contradicts irrelevant), &{&1, if(&1 == answer, do: p, else: rest)})
+      }
+    }
+  end
+
+  describe "band/5" do
+    test "with no table, a supports at 0.999 citing a shortlisted atom is review" do
+      assert Bands.band("supports", ["A1"], decided("A1", "supports", 0.999), nil) ==
+               {:review, nil}
+    end
+
+    test "a table that does not name who certified it is no table" do
+      for by <- [nil, "", "   "] do
+        table = %Bands{version: "bt-1", certified_by: by}
+        refute Bands.certified?(table)
+        assert Bands.band("supports", ["A1"], %{}, table) == {:review, nil}
+        assert Bands.record(table) == nil
+      end
+
+      refute Bands.certified?(%Bands{version: "", certified_by: "qa"})
+    end
+
+    test "a certified table admits supports or contradicts citing a shortlisted atom, with its version" do
+      assert Bands.band("supports", ["A1"], decided("A1", "supports", 0.9), @table) ==
+               {:admitted, "bt-1"}
+
+      assert Bands.band("contradicts", ["A1"], decided("A1", "contradicts", 0.9), @table) ==
+               {:admitted, "bt-1"}
+    end
+
+    test "stage 3 answering the opposite at 0.5 or more for a cited atom holds the verdict back" do
+      assert Bands.band("supports", ["A1"], decided("A1", "contradicts", 0.5), @table) ==
+               {:review, nil}
+
+      assert Bands.band("contradicts", ["A1"], decided("A1", "supports", 0.7), @table) ==
+               {:review, nil}
+
+      # Just under, it does not.
+      assert Bands.band("supports", ["A1"], decided("A1", "contradicts", 0.49), @table) ==
+               {:admitted, "bt-1"}
+
+      # One disagreeing cited atom among agreeing ones is enough.
+      decisions = Map.merge(decided("A1", "supports", 0.9), decided("A2", "contradicts", 0.6))
+      assert Bands.band("supports", ["A1", "A2"], decisions, @table) == {:review, nil}
+    end
+
+    test "no citation, never_admit and insufficient are never admitted" do
+      assert Bands.band("supports", [], %{}, @table) == {:review, nil}
+
+      assert Bands.band("supports", ["A1"], decided("A1", "supports", 0.9), @table,
+               never_admit: true
+             ) == {:review, nil}
+
+      assert Bands.band("insufficient", ["A1"], %{}, @table) == {:insufficient, nil}
+    end
+  end
+
+  describe "the band table file" do
+    setup do
+      dir =
+        Path.join(System.tmp_dir!(), "ash_acceptance_bands_#{System.unique_integer([:positive])}")
+
+      File.mkdir_p!(dir)
+      on_exit(fn -> File.rm_rf!(dir) end)
+      %{path: Path.join(dir, "bands.json")}
+    end
+
+    defp valid,
+      do: %{
+        "version" => "bt-1",
+        "certified_by" => "Hari (hsubramaniam)",
+        "certified_at" => "2026-12-18T10:00:00Z",
+        "family" => "anthropic/claude-haiku-5.5"
+      }
+
+    test "reads a certified table, and records exactly what it says", %{path: path} do
+      File.write!(path, Jason.encode!(valid()))
+      assert {:ok, table} = Bands.load(path, now: @now)
+      assert Bands.certified?(table)
+      assert Bands.record(table) == valid()
+      assert Bands.to_json(table) == valid()
+
+      # certified_at is optional.
+      File.write!(path, Jason.encode!(Map.delete(valid(), "certified_at")))
+      assert {:ok, %Bands{certified_at: nil}} = Bands.load(path, now: @now)
+    end
+
+    test "every file that is not exactly a certified table refuses, naming why", %{path: path} do
+      cases = [
+        {Map.delete(valid(), "version"), "must name its version"},
+        {Map.put(valid(), "version", " "), "must name its version"},
+        {Map.delete(valid(), "certified_by"), "must name who certified it"},
+        {Map.put(valid(), "certified_by", ""), "must name who certified it"},
+        {Map.delete(valid(), "family"), "must name the model family"},
+        {Map.put(valid(), "certified_at", "2026-12-18T12:00:01Z"), "is later than now"},
+        {Map.put(valid(), "certified_at", "yesterday"), "does not read as ISO8601"},
+        {Map.put(valid(), "certified_at", nil), "certified_at must be text"},
+        {Map.put(valid(), "version", 1), "version must be text"},
+        {Map.put(valid(), "admit_at", "0.5"), ~s(names "admit_at")},
+        {[valid()], "must be a JSON object"}
+      ]
+
+      for {json, why} <- cases do
+        File.write!(path, Jason.encode!(json))
+        assert {:error, reason} = Bands.load(path, now: @now), inspect(json)
+        assert reason =~ why, "#{inspect(json)}: #{reason}"
+      end
+
+      File.write!(
+        path,
+        ~s({"version": "bt-1", "version": "bt-2", "certified_by": "qa", "family": "f"})
+      )
+
+      assert {:error, reason} = Bands.load(path, now: @now)
+      assert reason =~ ~s(names "version" more than once)
+
+      File.write!(path, "{not json")
+      assert {:error, "band table file is not valid JSON" <> _} = Bands.load(path, now: @now)
+
+      File.rm!(path)
+      assert {:error, "band table file cannot be read" <> _} = Bands.load(path, now: @now)
+    end
+  end
+end

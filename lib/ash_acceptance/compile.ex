@@ -108,6 +108,7 @@ defmodule AshAcceptance.Compile do
 
   alias AshAcceptance.{
     AgentRun,
+    Bands,
     Candidate,
     Cascade,
     Checks,
@@ -355,7 +356,8 @@ defmodule AshAcceptance.Compile do
          {:ok, collected} <- Collect.collect(runs, tree, journeys),
          {:ok, agents} <- collect_agent_runs(opts[:agent_runs] || [], tree),
          {:ok, records} <- collect_evidence_records(opts[:evidence_records] || [], now),
-         {:ok, judge} <- ready(judge) do
+         {:ok, judge} <- ready(judge),
+         :ok <- band_family(judge) do
       facts = facts(declared, journeys, collected, opts)
 
       collected = %{
@@ -408,6 +410,14 @@ defmodule AshAcceptance.Compile do
 
   defp judge(nil, true),
     do: {:error, Stop.new(:config, :not_configured, "no judge was given to the compile")}
+
+  # A certified band table admits only the verdicts of the model family it was
+  # certified for: checked once the judge's identities are read, before any
+  # criterion is asked (nothing is recorded yet).
+  defp band_family(nil), do: :ok
+
+  defp band_family(%Judge{} = judge),
+    do: Bands.judged_by_family(judge.band_table, judge.identities)
 
   defp ready(nil), do: {:ok, nil}
   defp ready(%Judge{} = judge), do: Judge.ready(judge)

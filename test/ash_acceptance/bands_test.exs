@@ -114,10 +114,21 @@ defmodule AshAcceptance.BandsTest do
         {Map.put(valid(), "certified_by", ""), "must name who certified it"},
         {Map.delete(valid(), "family"), "must name the model family"},
         {Map.put(valid(), "certified_at", "2026-12-18T12:00:01Z"), "is later than now"},
-        {Map.put(valid(), "certified_at", "yesterday"), "does not read as ISO8601"},
+        {Map.put(valid(), "certified_at", "yesterday"), "does not read as an ISO8601"},
         {Map.put(valid(), "certified_at", nil), "certified_at must be text"},
         {Map.put(valid(), "version", 1), "version must be text"},
         {Map.put(valid(), "admit_at", "0.5"), ~s(names "admit_at")},
+        {Map.put(valid(), "version", " bt-1"), "must be one word"},
+        {Map.put(valid(), "version", "bt 1"), "must be one word"},
+        {Map.put(valid(), "version", "\u200B"), "must be one word"},
+        {Map.put(valid(), "family", "claude haiku"), "must be one word"},
+        {Map.put(valid(), "certified_by", "Hari "), "must be one line of text"},
+        {Map.put(valid(), "certified_by", "Hari\nash_acceptance.certify: 9 met"),
+         "must be one line of text"},
+        {Map.put(valid(), "certified_by", "Hari\u200B"), "must be one line of text"},
+        {Map.put(valid(), "certified_at", "0000-01-01T00:00:00Z"), "does not read as an ISO8601"},
+        {Map.put(valid(), "certified_at", "2026-12-18 10:00:00Z"), "does not read as an ISO8601"},
+        {Map.put(valid(), "certified_at", "2026-12-18T10:00:00"), "does not read as an ISO8601"},
         {[valid()], "must be a JSON object"}
       ]
 
@@ -140,6 +151,32 @@ defmodule AshAcceptance.BandsTest do
 
       File.rm!(path)
       assert {:error, "band table file cannot be read" <> _} = Bands.load(path, now: @now)
+    end
+  end
+
+  describe "judged_by_family/2" do
+    defp identities(decider, verdicter),
+      do: %{decider: %{"model" => decider}, verdicter: %{"model" => verdicter}}
+
+    test "a table admits only the family its certification measured" do
+      assert Bands.judged_by_family(@table, identities("stub", "stub")) == :ok
+
+      assert {:error, why} = Bands.judged_by_family(@table, identities("stub", "other"))
+
+      assert why =~
+               ~s(certified for model family "stub", but the judge's decider is "stub" and verdicter is "other")
+
+      assert {:error, _} = Bands.judged_by_family(@table, identities("other", "stub"))
+
+      assert {:error, _} =
+               Bands.judged_by_family(%{@table | family: nil}, identities("stub", "stub"))
+    end
+
+    test "with no certified table there is nothing to match" do
+      assert Bands.judged_by_family(nil, identities("a", "b")) == :ok
+
+      assert Bands.judged_by_family(%Bands{version: "v", certified_by: ""}, identities("a", "b")) ==
+               :ok
     end
   end
 end

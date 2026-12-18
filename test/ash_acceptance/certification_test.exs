@@ -171,7 +171,7 @@ defmodule AshAcceptance.CertificationTest do
     end
 
     test "under a certified band table the admitted result is no item" do
-      table = %Bands{version: "bt-1", certified_by: "qa lead"}
+      table = %Bands{version: "bt-1", certified_by: "qa lead", family: "stub"}
       c = compile([revoke("en"), revoke("fr")], judge: judge(settings: [band_table: table]))
       assert Review.items(c) == []
     end

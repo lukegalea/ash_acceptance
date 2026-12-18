@@ -69,7 +69,7 @@ defmodule Mix.Tasks.AshAcceptanceBandsTest do
           {["--by", " "], "must name who certified it"},
           {["--version", ""], "must name its version"},
           {["--family", ""], "must name the model family"},
-          {["--at", "today"], "does not read as ISO8601"},
+          {["--at", "today"], "does not read as an ISO8601"},
           {["--at", future], "is later than now"}
         ] do
       # The later switch wins, so each case overrides one valid field.
@@ -96,5 +96,14 @@ defmodule Mix.Tasks.AshAcceptanceBandsTest do
     before = File.read!(out)
     assert_raise Mix.Error, fn -> bands(args(out) ++ ["--at", "nope"]) end
     assert File.read!(out) == before
+  end
+
+  test "an --out that cannot be written refuses, and leaves no temporary file", %{root: root} do
+    target = Path.join(root, "target")
+    File.mkdir_p!(Path.join(target, "occupied"))
+
+    error = assert_raise Mix.Error, fn -> bands(args(target)) end
+    assert Exception.message(error) =~ "cannot write #{target}"
+    assert File.ls!(root) == ["target"]
   end
 end

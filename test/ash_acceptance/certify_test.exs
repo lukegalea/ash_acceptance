@@ -132,6 +132,58 @@ defmodule AshAcceptance.CertifyTest do
     refute File.exists?(out)
   end
 
+  describe "bands:" do
+    test "a struct is held to the file's rules, and nothing is written", %{runs: runs, out: out} do
+      RunDirs.write(runs, revoke("en"))
+
+      for {table, why} <- [
+            {%AshAcceptance.Bands{version: "bt-s", certified_by: "x"},
+             "must name the model family"},
+            {%AshAcceptance.Bands{
+               version: "bt-s",
+               certified_by: "x",
+               family: "stub",
+               certified_at: "2999-01-01T00:00:00Z"
+             }, "is later than now"},
+            {%AshAcceptance.Bands{version: "bt-s", certified_by: "x\ny", family: "stub"},
+             "must be one line"}
+          ] do
+        assert {:error, message} = certify(runs, out, bands: table)
+        assert message =~ "the band table is not a certified table"
+        assert message =~ why
+        refute File.exists?(out)
+      end
+    end
+
+    test "certified_at is checked against the compile's now", %{root: root, runs: runs, out: out} do
+      RunDirs.write(runs, revoke("en"))
+      path = Path.join(root, "bands.json")
+
+      File.write!(
+        path,
+        Jason.encode!(%{
+          "version" => "bt-1",
+          "certified_by" => "qa",
+          "family" => "stub",
+          "certified_at" => "2026-12-18T10:00:00Z"
+        })
+      )
+
+      assert {:error, message} = certify(runs, out, bands: path, now: ~U[2026-12-18 09:59:59Z])
+      assert message =~ "is later than now"
+      refute File.exists?(out)
+
+      assert {:error, "now must be a DateTime" <> _} =
+               certify(runs, out, bands: path, now: "today")
+
+      assert {:ok, %{candidate: candidate}} =
+               certify(runs, out, bands: path, now: ~U[2026-12-18 10:00:00Z])
+
+      assert candidate.versions["judge"]["band_table_certification"]["certified_at"] ==
+               "2026-12-18T10:00:00Z"
+    end
+  end
+
   test "a run of another tree is excluded with its reasons, and not kept", %{runs: runs, out: out} do
     RunDirs.write(runs, revoke("en"))
 

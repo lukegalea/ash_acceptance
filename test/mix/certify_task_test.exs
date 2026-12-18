@@ -466,7 +466,11 @@ defmodule Mix.Tasks.AshAcceptanceCertifyTest do
       RunDirs.write(runs, revoke("en"))
       RunDirs.write(runs, revoke("fr"))
 
-      configured = %AshAcceptance.Bands{version: "bt-config", certified_by: "someone"}
+      configured = %AshAcceptance.Bands{
+        version: "bt-config",
+        certified_by: "someone",
+        family: "stub"
+      }
 
       Application.put_env(
         :ash_acceptance,
@@ -494,7 +498,7 @@ defmodule Mix.Tasks.AshAcceptanceCertifyTest do
         {write_bands(root, Map.delete(table(), "certified_by")), "must name who certified it"},
         {write_bands(root, Map.delete(table(), "version")), "must name its version"},
         {write_bands(root, table(%{"certified_at" => future})), "is later than now"},
-        {write_bands(root, table(%{"certified_at" => "18 Dec"})), "does not read as ISO8601"},
+        {write_bands(root, table(%{"certified_at" => "18 Dec"})), "does not read as an ISO8601"},
         {write_bands(root, table(%{"admit_at" => "0.4"})), ~s(names "admit_at")},
         {Path.join(root, "missing.json"), "cannot be read"}
       ]
@@ -512,6 +516,42 @@ defmodule Mix.Tasks.AshAcceptanceCertifyTest do
         assert Exception.message(error) =~ why
         refute File.exists?(out)
       end
+    end
+
+    test "a table certified for another model family refuses before anything is judged",
+         %{root: root, runs: runs, out: out} do
+      RunDirs.write(runs, revoke("en"))
+      RunDirs.write(runs, revoke("fr"))
+
+      error =
+        assert_raise Mix.Error, fn ->
+          Mix.Task.rerun(
+            "ash_acceptance.certify",
+            args(runs, out) ++
+              ["--bands", write_bands(root, table(%{"family" => "openai/gpt-x"}))]
+          )
+        end
+
+      assert Exception.message(error) =~
+               ~s(band table bt-1 was certified for model family "openai/gpt-x", but the judge's decider is "stub" and verdicter is "stub")
+
+      refute File.exists?(Path.join(out, "candidate.json"))
+      refute File.exists?(Path.join(out, "ledger.jsonl"))
+
+      # A judge whose verdicter is another model than its decider is under no
+      # one family's table.
+      Application.put_env(:ash_acceptance, :judge, StubJudge.config(verdicter: [model: "other"]))
+
+      error =
+        assert_raise Mix.Error, fn ->
+          Mix.Task.rerun(
+            "ash_acceptance.certify",
+            args(runs, out) ++ ["--bands", write_bands(root, table())]
+          )
+        end
+
+      assert Exception.message(error) =~ ~s(verdicter is "other")
+      refute File.exists?(Path.join(out, "candidate.json"))
     end
 
     test "the bands task writes what certify reads", %{root: root, runs: runs, out: out} do

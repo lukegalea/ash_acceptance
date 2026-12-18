@@ -14,7 +14,15 @@ defmodule Mix.Tasks.AshAcceptance.Bands do
   `--out` is replaced, not merged: a file holds one table. It is written
   atomically, so a reader never sees half a file.
 
-  A blank `--version`, `--by` or `--family`, and a `--at` that is not ISO8601
+  `--by` is free text: the package checks only that it is one line of
+  written text. Who may certify a table is decided by the flow that calls
+  this task (a host's review, or its GitHub signing flow), not here.
+  `--family` must be the model id the judge's decider and verdicter report
+  (their identity `"model"`): `certify --bands` refuses a table certified for
+  another family.
+
+  A blank `--version`, `--by` or `--family`, a version or family with a
+  space, a value with a control character, and a `--at` that is not ISO8601
   or is later than now, each refuse with why, and nothing is written. The
   table is checked with the reader's own rules (`AshAcceptance.Bands.from_json/2`),
   so a file this task writes is one `certify --bands` reads.
@@ -58,14 +66,7 @@ defmodule Mix.Tasks.AshAcceptance.Bands do
     case Bands.from_json(json) do
       {:ok, table} ->
         out = opts[:out]
-        dir = Path.dirname(out)
-        File.mkdir_p!(dir)
-
-        tmp =
-          Path.join(dir, "." <> Path.basename(out) <> ".tmp#{System.unique_integer([:positive])}")
-
-        File.write!(tmp, Json.encode!(Bands.to_json(table)))
-        File.rename!(tmp, out)
+        write!(out, Json.encode!(Bands.to_json(table)))
 
         Mix.shell().info(
           "ash_acceptance.bands: band table #{table.version} (family #{table.family}) " <>
@@ -76,6 +77,23 @@ defmodule Mix.Tasks.AshAcceptance.Bands do
 
       {:error, reason} ->
         Mix.raise("ash_acceptance.bands: " <> reason)
+    end
+  end
+
+  # Atomically: a temporary file beside `out`, renamed over it. A failure
+  # removes the temporary file and refuses with why.
+  defp write!(out, bytes) do
+    dir = Path.dirname(out)
+    tmp = Path.join(dir, "." <> Path.basename(out) <> ".tmp#{System.unique_integer([:positive])}")
+
+    with :ok <- File.mkdir_p(dir),
+         :ok <- File.write(tmp, bytes),
+         :ok <- File.rename(tmp, out) do
+      :ok
+    else
+      {:error, reason} ->
+        File.rm(tmp)
+        Mix.raise("ash_acceptance.bands: cannot write #{out}: #{:file.format_error(reason)}")
     end
   end
 end

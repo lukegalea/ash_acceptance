@@ -84,11 +84,16 @@ defmodule AshAcceptance.Certify do
       writes) or an `AshAcceptance.Bands` — handed to the judge as its
       `band_table`, in place of any the judge configuration names. Under it
       a judged result the table admits is a fact; without one every judged
-      result is `review`. A file that does not read, or is not a certified
-      table (no version, no certifier, no family, a `certified_at` later than
-      `now`, a key the table does not have), refuses the compile. The
-      candidate's `versions` record the table (`"judge"` →
-      `"band_table_certification"`);
+      result is `review`. A file (or a struct) that does not read, or is
+      not a certified table (no version, no certifier, no family, a value
+      with control characters, a `certified_at` that is not an ISO8601 time
+      or is later than `now`, a key the table does not have), refuses the
+      compile; so does a `family` that is not the judge's decider and
+      verdicter model (checked once the judge reads its identities, before
+      anything is judged). The candidate's `versions` record the table
+      (`"judge"` → `"band_table_certification"`). There is no way to ask for
+      no table when the configuration names one: without `bands` the
+      configured table applies;
     * `world`: the host's `AshAcceptance.Evidence.World`, which places a
       criterion's fixtures in the evidence (without it every fixture is
       unknown); a module that is not loaded or does not declare and
@@ -211,18 +216,25 @@ defmodule AshAcceptance.Certify do
   # or is not a certified table refuses the compile before anything is
   # written: a certifying run never falls back to no table, or to the
   # configured one, when it was told which table to use.
+  # A struct is held to the file's rules, so the two forms admit the same
+  # tables.
   defp bands(nil, _now), do: {:ok, nil}
 
-  defp bands(%Bands{} = table, _now) do
-    if Bands.certified?(table),
-      do: {:ok, table},
-      else: {:error, "the band table is not certified: it must name its version and certified_by"}
+  defp bands(%Bands{} = table, now) do
+    with {:ok, now} <- bands_now(now) do
+      case Bands.from_json(Bands.to_json(table), now: now) do
+        {:ok, table} -> {:ok, table}
+        {:error, reason} -> {:error, "the band table is not a certified table: #{reason}"}
+      end
+    end
   end
 
   defp bands(path, now) when is_binary(path) do
-    case Bands.load(path, now: now || DateTime.utc_now()) do
-      {:ok, table} -> {:ok, table}
-      {:error, reason} -> {:error, "the band table file does not read: #{reason}"}
+    with {:ok, now} <- bands_now(now) do
+      case Bands.load(path, now: now) do
+        {:ok, table} -> {:ok, table}
+        {:error, reason} -> {:error, "the band table file does not read: #{reason}"}
+      end
     end
   end
 
@@ -230,6 +242,10 @@ defmodule AshAcceptance.Certify do
     do:
       {:error,
        "bands must be a path to a band table file or an AshAcceptance.Bands (got #{inspect(other)})"}
+
+  defp bands_now(nil), do: {:ok, DateTime.utc_now()}
+  defp bands_now(%DateTime{} = now), do: {:ok, now}
+  defp bands_now(other), do: {:error, "now must be a DateTime (got #{inspect(other)})"}
 
   defp journeys(nil), do: AshJourneys.Lock.declared()
   defp journeys(modules), do: AshJourneys.Lock.declared(modules)

@@ -433,9 +433,15 @@ defmodule AshAcceptance.Packet do
 
   # The band table the candidate's judged results were banded under, as the
   # candidate records it (`AshAcceptance.Bands.record/1`): `nil` with no
-  # certified table, or when nothing was judged.
-  defp band_table(candidate),
-    do: get_in(candidate, ["versions", "judge", "band_table_certification"])
+  # certified table, or when nothing was judged. A candidate compiled before
+  # the certification was recorded names only the version.
+  defp band_table(candidate) do
+    case get_in(candidate, ["versions", "judge"]) do
+      %{"band_table_certification" => table} -> table
+      %{"band_table" => version} when is_binary(version) -> %{"version" => version}
+      _ -> nil
+    end
+  end
 
   defp render_html(candidate, criteria, runs) do
     summary = candidate["summary"] || %{}
@@ -710,6 +716,14 @@ defmodule AshAcceptance.Packet do
           if(table["certified_at"], do: [" at ", escape(table["certified_at"])], else: ""),
           if(table["family"], do: [" for model family ", escape(table["family"])], else: ""),
           ". A judged result it admits is a fact; any other judged result is review.</p>"
+        ]
+
+      %{"version" => version} ->
+        [
+          "<p class=\"band-table\"><strong>Band table ",
+          escape(version),
+          "</strong> (who certified it was not recorded in this candidate). ",
+          "A judged result it admits is a fact; any other judged result is review.</p>"
         ]
 
       nil when judged? ->

@@ -22,7 +22,8 @@ defmodule AshAcceptance.AgentRunJudgedTest do
     judge
   end
 
-  defp certified, do: [settings: [band_table: %Bands{version: "bt-1", certified_by: "qa lead"}]]
+  defp certified,
+    do: [settings: [band_table: %Bands{version: "bt-1", certified_by: "qa lead", family: "stub"}]]
 
   defp run(overrides \\ %{}) do
     %{

@@ -89,7 +89,8 @@
   `mix ash_acceptance.bands`; pass it to `mix ash_acceptance.certify --bands
   PATH`. Never write the file on that person's behalf, and never certify one
   without them: `certified_by` is what the signed candidate says admitted
-  its judged results.
+  its judged results. `--family` is the model id the judge's decider and
+  verdicter report; certify refuses a table certified for another family.
 - `AshAcceptance.Gate.check/2` reads a candidate only. Waive an `insufficient`
   criterion only with a written reason. `review`, `not_met` and `unreachable`
   cannot be waived.

@@ -1,0 +1,179 @@
+{
+  "atoms": {},
+  "complete": true,
+  "criteria": [
+    {
+      "contradiction_facts": [],
+      "contradictions": [],
+      "evidence": {},
+      "facts": [],
+      "hash": "e008aef6c112eec278ece5c018bba2a4f0b83f485d881c06bf5f49c7a3e00cd7",
+      "id": "OFF-1/AC-1",
+      "item": "OFF-1",
+      "judged": [],
+      "kind": "observed",
+      "reasons": [
+        "no first-attempt run of a candidate journey in locale en",
+        "no first-attempt run of a candidate journey in locale fr",
+        "record (0.0) has no fact: no evidence step reads it",
+        "cell (0.1) has no fact: no evidence step reads it",
+        "rows (0.2) has no fact: no evidence step reads it"
+      ],
+      "risk": "high",
+      "status": "reachable",
+      "verdict": "insufficient",
+      "version": 1
+    },
+    {
+      "contradiction_facts": [],
+      "contradictions": [],
+      "evidence": {},
+      "facts": [],
+      "hash": "51879aebce2b29039bfbec747da8fc8cded7ca24c7fb1af0318eb3284e423f2f",
+      "id": "OFF-1/AC-2",
+      "item": "OFF-1",
+      "judged": [],
+      "kind": "observed",
+      "reasons": [
+        "no first-attempt run of a candidate journey in locale en",
+        "no first-attempt run of a candidate journey in locale fr",
+        "lands_on (0.0) has no fact: no evidence step reads it"
+      ],
+      "risk": "high",
+      "status": "reachable",
+      "verdict": "insufficient",
+      "version": 1
+    },
+    {
+      "contradiction_facts": [],
+      "contradictions": [],
+      "evidence": {},
+      "facts": [],
+      "hash": "03959bccc8cec2a1f9dece7f23e5bd5a8a19733a5eca2fb57351ad72d857610a",
+      "id": "OFF-1/AC-3",
+      "item": "OFF-1",
+      "judged": [],
+      "kind": "observed",
+      "reasons": [
+        "no first-attempt run of a candidate journey in locale fr",
+        "untranslated (0.0) has no fact: no evidence step reads it",
+        "text (0.2) has no fact: no evidence step reads it"
+      ],
+      "risk": "medium",
+      "status": "reachable",
+      "verdict": "insufficient",
+      "version": 1
+    },
+    {
+      "contradiction_facts": [],
+      "contradictions": [],
+      "facts": [],
+      "hash": "7fe4fc8f03d9ed21921db8df92df745b8d081f7b4ceb29d1243928fbb9d6e797",
+      "id": "OFF-1/AC-4",
+      "item": "OFF-1",
+      "judged": [],
+      "kind": "attested",
+      "reasons": [
+        "no attestation is recorded; a person must attest it"
+      ],
+      "risk": "low",
+      "status": "attested",
+      "verdict": "insufficient",
+      "version": 1
+    }
+  ],
+  "digest": "8f0d7d8f53ae2e42191f04ce158688140a8dc4cff51f71aeabe802d30eee94d3",
+  "excluded": [
+    {
+      "attempt": 1,
+      "journey": "revoke_a_leavers_access",
+      "locale": "en",
+      "manifest_sha256": "acc1d80282291b4a0a528b48a27876f316f5e2d52678d9caa849f6c392d0099c",
+      "reasons": [
+        {
+          "code": "other_tree",
+          "message": "the run is not of the tree being compiled (7ae526c2d1a3f0f9e7d1c2b3a4d5e6f708192a3b)"
+        }
+      ],
+      "run_id": "ci-1",
+      "stack": null,
+      "version": 1
+    },
+    {
+      "attempt": 1,
+      "journey": "revoke_a_leavers_access",
+      "locale": "fr",
+      "manifest_sha256": "6c66a91ed3c0693f14f13cb5d219a256f16dff0df7f69a182da443bc29f5ad81",
+      "reasons": [
+        {
+          "code": "other_tree",
+          "message": "the run is not of the tree being compiled (7ae526c2d1a3f0f9e7d1c2b3a4d5e6f708192a3b)"
+        }
+      ],
+      "run_id": "ci-1",
+      "stack": null,
+      "version": 1
+    }
+  ],
+  "format": 2,
+  "runs": [],
+  "summary": {
+    "attested": 0,
+    "insufficient": 4,
+    "met": 0,
+    "not_met": 0,
+    "retired": 0,
+    "review": 0,
+    "unreachable": 0
+  },
+  "tree": {
+    "commit": "7ae526c2d1a3f0f9e7d1c2b3a4d5e6f708192a3b",
+    "id": "0f1e2d3c4b5a69788796a5b4c3d2e1f00918a7b6"
+  },
+  "versions": {
+    "ash_acceptance": "0.1.0",
+    "candidate_format": 2,
+    "ir_format": 1,
+    "judge": {
+      "band_table": null,
+      "components": {
+        "decider": {
+          "adapter": "AshAcceptance.Test.StubJudge",
+          "digest": null,
+          "model": "stub",
+          "runtime": "stub"
+        },
+        "embedder": {
+          "adapter": "AshAcceptance.Test.StubJudge",
+          "digest": null,
+          "model": "stub",
+          "runtime": "stub"
+        },
+        "reranker": {
+          "adapter": "AshAcceptance.Test.StubJudge",
+          "digest": null,
+          "model": "stub",
+          "runtime": "stub"
+        },
+        "verdicter": {
+          "adapter": "AshAcceptance.Test.StubJudge",
+          "digest": null,
+          "model": "stub",
+          "runtime": "stub"
+        }
+      },
+      "ledger": "AshAcceptance.FileLedger",
+      "prompts": {
+        "decision": "be46bb4f79520d760f5c74c5ae6e2bd5d5423dc58cc4cbe22102bbc55a73efec",
+        "verdict": "10243dfc3217a55bb325858c22a7e30bd8dccd95ac5cb3bcbfd542d7801a0387"
+      },
+      "settings": {
+        "decide_k": 20,
+        "drop_at": 0.85,
+        "recall_k": 50,
+        "shortlist_k": 6
+      }
+    },
+    "plan_format": 1
+  }
+}

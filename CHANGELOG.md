@@ -10,6 +10,12 @@ First version.
   not declared `attested by:`, a retired criterion, a blank attester, a `--at` that is not
   ISO8601 and an `--out` file that does not read each refuse, and nothing is written. The file
   it reads may not name a criterion twice.
+- `use AshAcceptance.Spec, gettext_locales: [fr: "fr_CA"]` maps a run's locale to the catalog it
+  is filed in, as `use AshJourneys.Journeys`' option of the same name does. Before, a run in
+  `fr` against catalogs filed as `fr_CA` read every `t(msgid)` as having no translation
+  (`unknown`), and `untranslated` counted every msgid as untranslated (a false `out` on any
+  string that reads the same in both languages). A locale the catalogs do not hold is now
+  `unknown` for `untranslated`, never "every msgid untranslated".
 - A step that goes on past the interaction an observe block observes after is no longer read as
   that screen. The step's snapshot is taken when the step ends: a step that searched and then
   clicked through to a record was read as the search's results, which gave false `out` facts

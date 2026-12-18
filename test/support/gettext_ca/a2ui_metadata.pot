@@ -1,0 +1,11 @@
+msgid ""
+msgstr ""
+
+msgid "People"
+msgstr ""
+
+msgid "Deactivate"
+msgstr ""
+
+msgid "Inactive"
+msgstr ""

@@ -63,6 +63,11 @@ defmodule AshAcceptance.Info do
   @spec gettext(module()) :: module() | nil
   def gettext(module), do: Spark.Dsl.Extension.get_persisted(module, :gettext)
 
+  @doc "The module's `gettext_locales:`, as run locale => catalog locale (strings)."
+  @spec gettext_locales(module()) :: %{String.t() => String.t()}
+  def gettext_locales(module),
+    do: Spark.Dsl.Extension.get_persisted(module, :gettext_locales, %{})
+
   @doc "Whether `module` is a spec (uses `AshAcceptance.Spec`)."
   @spec spec?(module()) :: boolean()
   def spec?(module) do

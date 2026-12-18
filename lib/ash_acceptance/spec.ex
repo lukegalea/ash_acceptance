@@ -41,6 +41,9 @@ defmodule AshAcceptance.Spec do
       optional `fixtures/0`;
     * `gettext` is the host's `Gettext.Backend`; every `t(msgid)` must exist in
       its catalogs.
+    * `gettext_locales` maps a run's locale to the catalog it is filed in
+      (`[fr: "fr_CA"]`), as ash_journeys' `use AshJourneys.Journeys` option
+      does: a run in `fr` reads its translations from `fr_CA`.
 
   A spec whose criteria are about more than one app gives `apps:` and
   `default_app:` instead of `surfaces:`, with the same app names and the same
@@ -81,7 +84,13 @@ defmodule AshAcceptance.Spec do
       ],
       personas: [type: :atom, required: true, doc: "The host's `AshJourneys.Persona`."],
       world: [type: :atom, required: true, doc: "The host's `AshJourneys.World`."],
-      gettext: [type: :atom, doc: "The host's `Gettext.Backend`."]
+      gettext: [type: :atom, doc: "The host's `Gettext.Backend`."],
+      gettext_locales: [
+        type: :keyword_list,
+        default: [],
+        doc:
+          "How a run's locale is filed in the backend's catalogs, as ash_journeys' option of the same name: `[fr: \"fr_CA\"]` reads a `fr` run's `t(msgid)` and `untranslated` from `fr_CA`. A locale not named is its own."
+      ]
     ]
 
   @impl Spark.Dsl
@@ -92,7 +101,8 @@ defmodule AshAcceptance.Spec do
             default_app: opts[:default_app],
             personas: opts[:personas],
             world: opts[:world],
-            gettext: opts[:gettext]
+            gettext: opts[:gettext],
+            gettext_locales: opts[:gettext_locales] || []
           ] do
       {apps, default_app} = AshAcceptance.Spec.apps!(surfaces, apps, default_app)
       @persist {:apps, apps}
@@ -101,6 +111,8 @@ defmodule AshAcceptance.Spec do
       @persist {:personas, personas}
       @persist {:world, world}
       @persist {:gettext, gettext}
+      @persist {:gettext_locales,
+                Map.new(gettext_locales, fn {k, v} -> {to_string(k), to_string(v)} end)}
     end
   end
 

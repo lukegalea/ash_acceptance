@@ -10,6 +10,11 @@ First version.
   not declared `attested by:`, a retired criterion, a blank attester, a `--at` that is not
   ISO8601 and an `--out` file that does not read each refuse, and nothing is written. The file
   it reads may not name a criterion twice.
+- `mix ash_acceptance.certify --world MODULE` passes the host's `AshAcceptance.Evidence.World`
+  through to the compile (`Certify.compile/2`'s `world:` already took it; the task had no way
+  to name one, so a certifying run from the task read every fixture as unknown and every
+  criterion observing one was `insufficient`). A module that is not loaded or does not define
+  `row/2` and `attribute/4` refuses the compile before anything is written.
 - `mix ash_acceptance.certify --attestations PATH` and `Certify.compile/2`'s `attestations:`
   (a path or a map) take that file: an attested criterion whose attestation applies is
   `attested`, with the attestation recorded in the candidate; one set aside is `insufficient`

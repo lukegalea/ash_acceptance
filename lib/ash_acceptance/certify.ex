@@ -79,8 +79,11 @@ defmodule AshAcceptance.Certify do
       (`AshAcceptance.Attestation.load/1`, what `mix ash_acceptance.attest`
       writes) or an already-decoded map of criterion id => attestation; a
       file that does not read refuses the compile;
-    * any other opt of `AshAcceptance.Compile.run/4` except `tree`, `judge`
-      and `checks` (`world`, `prose`, `agent`,
+    * `world`: the host's `AshAcceptance.Evidence.World`, which places a
+      criterion's fixtures in the evidence (without it every fixture is
+      unknown); a module that does not implement it refuses the compile;
+    * any other opt of `AshAcceptance.Compile.run/4` except `tree`, `judge`,
+      `world` and `checks` (`prose`, `agent`,
       `record_criteria`, `agent_runs`, `evidence_records`, `now`) is passed
       through.
   """
@@ -92,6 +95,7 @@ defmodule AshAcceptance.Certify do
     out = Keyword.fetch!(opts, :out)
 
     with {:ok, tree} <- tree(opts),
+         {:ok, world} <- world(opts[:world]),
          {:ok, declared} <- named(specs(opts[:specs]), "the acceptance criteria"),
          {:ok, journeys} <- named(journeys(opts[:journeys]), "the journeys"),
          {:ok, checks} <- checks(opts[:checks]),
@@ -107,7 +111,7 @@ defmodule AshAcceptance.Certify do
              Keyword.merge(Keyword.take(opts, @forwarded),
                tree: tree,
                judge: judge,
-               world: opts[:world],
+               world: world,
                checks: checks,
                attestations: attestations
              )
@@ -127,6 +131,24 @@ defmodule AshAcceptance.Certify do
       do: {:ok, %{commit: commit, id: tree_id}},
       else: {:error, "the commit and its tree must both be full SHAs"}
   end
+
+  # The world is checked before anything is read or written: a module that
+  # is not an `AshAcceptance.Evidence.World` would otherwise fail mid-compile,
+  # at the first fixture an observation places.
+  defp world(nil), do: {:ok, nil}
+
+  defp world(module) when is_atom(module) do
+    if Code.ensure_loaded?(module) and function_exported?(module, :row, 2) and
+         function_exported?(module, :attribute, 4),
+       do: {:ok, module},
+       else:
+         {:error,
+          "the world #{inspect(module)} is not an AshAcceptance.Evidence.World " <>
+            "(it must be loaded and define row/2 and attribute/4)"}
+  end
+
+  defp world(other),
+    do: {:error, "world must be an AshAcceptance.Evidence.World module (got #{inspect(other)})"}
 
   defp specs(nil), do: Specs.declared()
   defp specs(modules), do: Specs.declared(modules)

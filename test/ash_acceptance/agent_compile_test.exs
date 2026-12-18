@@ -162,7 +162,41 @@ defmodule AshAcceptance.AgentCompileTest do
     assert msg =~ "share an id"
   end
 
+  test "Compile.run/4 rules on a criterion whose only evidence is an agent run" do
+    # `Compile.run/4` itself, with no journey declared and `runs` literally [].
+    assert {:ok, c} =
+             Compile.run(%{}, %{}, [],
+               tree: tree(),
+               agent: [@builds],
+               agent_runs: [agent_run()]
+             )
+
+    assert [%{"id" => "EXP-1/AC-1", "kind" => "agent", "verdict" => "met"}] = c.criteria
+    assert [%{"kind" => "agent", "run_id" => "run-1"}] = c.runs
+  end
+
   describe "the prose-only candidate" do
+    test "with runs: [], every criterion that needs run evidence is insufficient, never met" do
+      assert {:ok, c} =
+               Compile.run(declared(), journeys(), [],
+                 tree: tree(),
+                 judge: judge(),
+                 world: @world,
+                 prose: [@prose],
+                 agent: [@builds]
+               )
+
+      verdicts = Map.new(c.criteria, &{&1["id"], &1["verdict"]})
+
+      assert Map.keys(verdicts) |> Enum.sort() ==
+               Enum.sort(Map.keys(declared()) ++ ["EXP-1/AC-1", "EXP-1/AC-2"])
+
+      assert Enum.uniq(Map.values(verdicts)) == ["insufficient"]
+      assert c.runs == [] and c.atoms == %{}
+      assert Review.items(c) == []
+      assert {:blocked, _} = Gate.check(c)
+    end
+
     test "no run at all: each prose criterion is insufficient, with nothing to review" do
       {:ok, c} = compile([], prose: [@prose])
 

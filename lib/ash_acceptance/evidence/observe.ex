@@ -22,14 +22,19 @@ defmodule AshAcceptance.Evidence.Observe do
   A step's snapshot is the screen the block observes only when the step ends
   on it: when the last interaction the step performs is the one the block
   observes after (the act, for a block with no `after`; the same interaction
-  again counts, so `open, fill, open` ends on `open`). A step that goes on (a
-  search, then a click through to a record) has a snapshot of where it went.
-  There, the act and `after` interactions are still checked (one recorded as
-  failed is `out`), but `rows`, `cell`, `text` and `untranslated` are
-  `unknown`: the snapshot is not read, so it neither supports nor contradicts
-  the block. Expectation-backed observations (`lands_on`, `record`,
-  `request`, `served`, `visible`, `acknowledged`) read the step's own
-  expectations and captures, and are evaluated as before.
+  again counts, so `open, fill, open` ends on `open`, and that last `open`
+  must have been performed too). A step that goes on (a search, then a click
+  through to a record) has a snapshot of where it went. There, the act and
+  `after` interactions are still checked (one recorded as failed is `out`),
+  but `rows`, `cell`, `text` and `untranslated` are `unknown`: the snapshot is
+  not read as the block's screen, so it neither supports nor contradicts the
+  block. For the rest of the compile (`AshAcceptance.Compile`) such a step is
+  like any other step of its surface: the judge does not read its atoms for
+  the block's `judged` observations, and the contradiction search
+  (`untranslated`, and the judge's) does read it. Expectation-backed
+  observations (`lands_on`, `record`, `request`, `served`, `visible`,
+  `acknowledged`) read the step's own expectations and captures, and are
+  evaluated as before.
 
   The act, and each `after` interaction, must have been performed in that run:
   one recorded as failed makes every observation of the block `out` (a first
@@ -112,11 +117,13 @@ defmodule AshAcceptance.Evidence.Observe do
   Where observe block `block` of criterion IR `ir` reads, in journey IR
   `journey` from candidate step `step` (`default_app`: the spec's default app,
   `nil` for a spec about one app): `{:ok, %{act: {step, node}, after:
-  [{step, node}], reads: step, ends_step: boolean}}`, or `:error` when the act
-  or an `after` interaction is not found in order. `after` interactions are
-  only matched in steps taken as the criterion's role. `ends_step` is whether
-  the step read ends on the block's last interaction, so its snapshot is the
-  screen after it (see the moduledoc).
+  [{step, node}], reads: step, ends_step: boolean, closing: [{step, node}]}}`,
+  or `:error` when the act or an `after` interaction is not found in order.
+  `after` interactions are only matched in steps taken as the criterion's
+  role. `ends_step` is whether the step read ends on the block's last
+  interaction, so its snapshot is the screen after it (see the moduledoc);
+  `closing` is that last interaction when it is a later repeat of the one
+  located (`open, fill, open`), which must have been performed too.
   """
   @spec locate(map(), map(), map(), String.t(), String.t() | nil) :: {:ok, map()} | :error
   def locate(ir, block, journey, step, default_app \\ nil) do
@@ -147,14 +154,27 @@ defmodule AshAcceptance.Evidence.Observe do
           {s, _} -> s
         end
 
-      last = List.last(sequence) || ir["act"]
+      wanted = List.last(sequence) || ir["act"]
+      located = List.last(afters) || {act.step, act.index}
+
+      {ends_step, closing} =
+        case last_interaction(nodes, reads) do
+          %{} = last ->
+            if AshAcceptance.Plan.performs?(last.node, wanted),
+              do: {true, Enum.reject([{last.step, last.index}], &(&1 == located))},
+              else: {false, []}
+
+          nil ->
+            {false, []}
+        end
 
       {:ok,
        %{
          act: {act.step, act.index},
          after: afters,
          reads: reads,
-         ends_step: ends_on?(nodes, reads, last)
+         ends_step: ends_step,
+         closing: closing
        }}
     else
       _ -> :error
@@ -170,14 +190,10 @@ defmodule AshAcceptance.Evidence.Observe do
       else: follow(wanted, nodes, acc)
   end
 
-  # Whether the last interaction step `step` performs is `wanted`.
-  defp ends_on?(nodes, step, wanted) do
+  # The last interaction step `step` performs, or `nil`.
+  defp last_interaction(nodes, step) do
     kinds = Enum.map(AshAcceptance.Vocabulary.interaction_kinds(), &Atom.to_string/1)
-
-    case nodes |> Enum.filter(&(&1.step == step and &1.node["type"] in kinds)) |> List.last() do
-      nil -> false
-      last -> AshAcceptance.Plan.performs?(last.node, wanted)
-    end
+    nodes |> Enum.filter(&(&1.step == step and &1.node["type"] in kinds)) |> List.last()
   end
 
   # Observations that read the step's end-of-step snapshot.

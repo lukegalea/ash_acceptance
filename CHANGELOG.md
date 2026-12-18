@@ -18,11 +18,19 @@ First version.
     interaction is matched only in a step taken as the criterion's role (before, another
     persona's later step could be the one read);
   - a block reads a step that "ends on its screen" when the last interaction the step performs
-    is the block's last one (the act, with no `after`; the same interaction again counts);
+    is the block's last one (the act, with no `after`; a later repeat of it counts, and is
+    checked as performed too: `open, fill, open` with the second `open` failed is `out`);
   - in a step that goes on, a failed act or `after` interaction is still `out`, but `rows`,
-    `cell`, `text` and `untranslated` are `unknown`: that snapshot neither supports nor
-    contradicts the block, so a contradiction visible only there is not seen. Expectation-backed
-    observations are unaffected;
+    `cell`, `text` and `untranslated` are `unknown` there, and the block's `judged`
+    observations are not asked over that step's atoms (a locale whose steps all go on is
+    `insufficient` for them). Expectation-backed observations are unaffected;
+  - such a step is, for the rest of the compile, any other step of its surface: the
+    `untranslated` contradiction search and the judge's contradiction search read it, so
+    untranslated text on it is still `not_met`;
+  - accepted limit: for `rows`, `cell` and `text`, a contradiction that shows only on the
+    snapshot of a step that goes on is not seen, and another run that ends on the screen and
+    passes makes the criterion `met`. That snapshot cannot be told from the false `out` this
+    removes;
   - the plan reports, per candidate and block, the step read and whether it ends on the
     block's screen (`reads`, `ends_step`), and its format is 2 (`Plan.plan_format/0`, the
     candidate's `versions.plan_format`), so candidates compiled under the old rule are told

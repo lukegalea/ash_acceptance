@@ -11,7 +11,10 @@ defmodule AshAcceptance.Test.SettledJourneys do
     * `open_fill_open`: open, fill, open again: it ends on `open`;
     * `admin_then_member`: the admin opens, fills and submits; then a member
       opens and fills;
-    * `admin_opens_member_fills`: the admin opens; a member opens and fills.
+    * `admin_opens_member_fills`: the admin opens; a member opens and fills;
+    * `two_screens`: open people, then open assets, in one step;
+    * `fr_open_then_fill`, `fr_open_only`, `fr_fill_then_fill_again`: French
+      runs (`fill_and_submit`, then `fill_again`).
   """
 
   use AshJourneys.Journeys,
@@ -164,6 +167,87 @@ defmodule AshAcceptance.Test.SettledJourneys do
       open :people
       fill "form.create", email: "other@example.com"
       say "A member starts typing."
+    end
+  end
+
+  journey :two_screens do
+    version 1
+    purpose [:acceptance]
+    kind :how_to
+    title "Look at people, then assets"
+    goal "People are listed."
+    outcome "People are listed."
+    locales [:en]
+
+    persona :admin, :tenant_admin
+    world bind: [admin: {:user, :admin}]
+
+    step :people_then_assets, as: :admin do
+      open :people
+      open :assets
+      say "Look at people, then assets."
+    end
+  end
+
+  journey :fr_open_then_fill do
+    version 1
+    purpose [:acceptance]
+    kind :how_to
+    title "Start adding a person, in French"
+    goal "People are listed."
+    outcome "People are listed."
+    locales [:fr]
+
+    persona :admin, :tenant_admin
+    world bind: [admin: {:user, :admin}]
+
+    step :look_and_fill, as: :admin do
+      open :people
+      fill "form.create", email: "new@example.com"
+      say "Look, then start typing."
+    end
+  end
+
+  journey :fr_open_only do
+    version 1
+    purpose [:acceptance]
+    kind :how_to
+    title "Open people, in French"
+    goal "People are listed."
+    outcome "People are listed."
+    locales [:fr]
+
+    persona :admin, :tenant_admin
+    world bind: [admin: {:user, :admin}]
+
+    step :look, as: :admin do
+      open :people
+      say "Look."
+    end
+  end
+
+  journey :fr_fill_then_fill_again do
+    version 1
+    purpose [:acceptance]
+    kind :how_to
+    title "Add a person, then fill again, in French"
+    goal "People are listed."
+    outcome "People are listed."
+    locales [:fr]
+
+    persona :admin, :tenant_admin
+    world bind: [admin: {:user, :admin}]
+
+    step :fill_and_submit, as: :admin do
+      open :people
+      fill "form.create", email: "new@example.com"
+      submit "form.create"
+      say "Add them."
+    end
+
+    step :fill_again, as: :admin do
+      fill "form.create", email: "other@example.com"
+      say "Fill the form again."
     end
   end
 end

@@ -145,7 +145,8 @@ defmodule AshAcceptance.Compile do
           facts: [Fact.t()],
           contradiction_facts: [Fact.t()],
           coverage: %{missing: [String.t()]},
-          reads: [{non_neg_integer(), Collect.Step.t()}]
+          reads: [{non_neg_integer(), Collect.Step.t()}],
+          settled: [{non_neg_integer(), Collect.Step.t()}]
         }
 
   # --- the deterministic facts --------------------------------------------------
@@ -229,8 +230,9 @@ defmodule AshAcceptance.Compile do
           {:ok, at} <-
             [Observe.locate(ir, block, first.journey_ir, c["step"], env.default_app)] do
         reads = run_steps[at.reads] || placeholder(first, at.reads)
-        facts = Observe.block(env, bi, block, reads, [at.act | at.after], run_steps, at.ends_step)
-        {bi, reads, Map.has_key?(run_steps, at.reads), facts}
+        performed = [at.act | at.after] ++ at.closing
+        facts = Observe.block(env, bi, block, reads, performed, run_steps, at.ends_step)
+        {bi, reads, Map.has_key?(run_steps, at.reads), facts, at.ends_step}
       end
 
     facts =
@@ -239,31 +241,47 @@ defmodule AshAcceptance.Compile do
       |> Enum.uniq_by(& &1.subject)
       |> Enum.sort_by(& &1.subject)
 
-    reads = for {bi, s, true, _} <- blocks, uniq: true, do: {bi, s}
+    # Every step a block reads gives the criterion its runs and locales
+    # (coverage, the judged locales). Only a step that ends on the block's
+    # screen is read as that screen: the judge reads its atoms, and the
+    # contradiction search leaves it to the block. A step that goes on is, for
+    # the block, any other step of the surface, so the contradiction search
+    # reads it too.
+    reads = for {bi, s, true, _, _} <- blocks, uniq: true, do: {bi, s}
+    settled = for {bi, s, true, _, true} <- blocks, uniq: true, do: {bi, s}
+    order = fn {bi, s} -> {bi, run_key(s), s.name} end
 
     %{
       plan: entry,
       facts: facts,
-      contradiction_facts: contradiction_facts(env, reads, all_steps),
+      contradiction_facts: contradiction_facts(env, settled, all_steps),
       coverage: %{missing: coverage(ir, blocks)},
-      reads: Enum.sort_by(reads, fn {bi, s} -> {bi, run_key(s), s.name} end)
+      reads: Enum.sort_by(reads, order),
+      settled: Enum.sort_by(settled, order)
     }
   end
 
   defp criterion_facts(entry, _env, _by_run, _all_steps),
-    do: %{plan: entry, facts: [], contradiction_facts: [], coverage: %{missing: []}, reads: []}
+    do: %{
+      plan: entry,
+      facts: [],
+      contradiction_facts: [],
+      coverage: %{missing: []},
+      reads: [],
+      settled: []
+    }
 
   defp wanted?([], _value), do: true
   defp wanted?(wanted, value), do: value in wanted
 
   # A step the block reads that is not evidence in this run: the gate in
-  # `Observe.block/6` finds it missing and makes every observation unknown.
+  # `Observe.block/7` finds it missing and makes every observation unknown.
   defp placeholder(step, name), do: %{step | name: name, step: nil, ir: nil, atoms: %{}}
 
   # Every locale and stack the criterion names needs a first-attempt run of a
   # candidate journey; a criterion naming none needs one run at all.
   defp coverage(ir, blocks) do
-    seen = for {_bi, s, _evidence?, _facts} <- blocks, do: s
+    seen = for {_bi, s, _evidence?, _facts, _ends_step} <- blocks, do: s
 
     case {ir["locales"], ir["stacks"], seen} do
       {[], [], []} ->
@@ -283,13 +301,14 @@ defmodule AshAcceptance.Compile do
     end
   end
 
-  defp contradiction_facts(env, reads, all_steps) do
+  # `settled`: the reads whose step ends on the block's screen.
+  defp contradiction_facts(env, settled, all_steps) do
     ir = env.criterion
-    read_keys = MapSet.new(reads, fn {_bi, s} -> {run_key(s), s.name} end)
+    read_keys = MapSet.new(settled, fn {_bi, s} -> {run_key(s), s.name} end)
 
     for {block, bi} <- Enum.with_index(ir["observe"]),
         {%{"type" => "untranslated"} = o, oi} <- Enum.with_index(block["observations"]),
-        surfaces = for({^bi, s} <- reads, s.surface != nil, uniq: true, do: s.surface),
+        surfaces = for({^bi, s} <- settled, s.surface != nil, uniq: true, do: s.surface),
         s <- all_steps,
         s.surface in surfaces,
         wanted?(ir["locales"], s.locale),
@@ -695,7 +714,9 @@ defmodule AshAcceptance.Compile do
     end
   end
 
-  # Each judged observation, per locale, over the atoms of the steps its block reads.
+  # Each judged observation, per locale (every step its block reads), over the
+  # atoms of the steps that end on its screen: a locale whose steps all go on
+  # has none, and its judged result is insufficient.
   defp judged(judge, ir, f, ctx) do
     asks =
       for {block, bi} <- Enum.with_index(ir["observe"]),
@@ -709,7 +730,7 @@ defmodule AshAcceptance.Compile do
         kinds = o |> Map.get("from", ["figure", "a11y_text"]) |> Enum.map(&@judged_from[&1])
 
         atoms =
-          for {^bi, s} <- f.reads,
+          for {^bi, s} <- f.settled,
               s.locale == locale,
               a <- Map.values(s.atoms),
               a.kind in kinds,
@@ -739,7 +760,7 @@ defmodule AshAcceptance.Compile do
   # Per locale, the criterion's persona on its surfaces, in every evidence run.
   defp contradictions(judge, ir, f, collected, ctx) do
     surfaces =
-      [ir["act"] && ir["act"]["surface"] | for({_bi, s} <- f.reads, do: s.surface)]
+      [ir["act"] && ir["act"]["surface"] | for({_bi, s} <- f.settled, do: s.surface)]
       |> Enum.reject(&is_nil/1)
       |> Enum.uniq()
 

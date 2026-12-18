@@ -232,7 +232,8 @@ defmodule AshAcceptance.Compile do
         reads = run_steps[at.reads] || placeholder(first, at.reads)
         performed = [at.act | at.after] ++ at.closing
         facts = Observe.block(env, bi, block, reads, performed, run_steps, at.ends_step)
-        {bi, reads, Map.has_key?(run_steps, at.reads), facts, at.ends_step}
+        settled? = at.ends_step and Observe.performed(performed, run_steps) == :ok
+        {bi, reads, Map.has_key?(run_steps, at.reads), facts, settled?}
       end
 
     facts =

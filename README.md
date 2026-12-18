@@ -212,7 +212,11 @@ not of the search. In a step that goes on:
 only on the snapshot of a step that goes on is not seen: when another run's
 step ends on the screen and passes, the criterion is `met`. The snapshot cannot
 tell that contradiction from the false `out` this rule removes (a later screen
-read as the block's). A criterion's snapshot observation is `met` in a locale
+read as the block's). The same holds for a step whose closing repeat was never
+attempted (`open, fill, open` where the `fill` failed and the second `open`
+did not run): its observations are `unknown` (the interaction is unproven), and
+a clean run makes the criterion `met`. Such a step is not the block's screen
+for the judge either, and the contradiction searches read it. A criterion's snapshot observation is `met` in a locale
 only through a step that ends on its screen; end a journey step on the screen a
 criterion reads. Expectation-backed observations (`lands_on`, `record`,
 `request`, `served`, `visible`, `acknowledged`) read the step's own

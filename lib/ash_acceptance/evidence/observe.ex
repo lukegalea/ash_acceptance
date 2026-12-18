@@ -281,7 +281,8 @@ defmodule AshAcceptance.Evidence.Observe do
     }
   end
 
-  defp performed(performed, run_steps) do
+  @doc false
+  def performed(performed, run_steps) do
     Enum.reduce_while(performed, :ok, fn {step, node}, :ok ->
       case run_steps[step] do
         nil ->

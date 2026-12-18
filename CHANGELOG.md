@@ -30,7 +30,10 @@ First version.
   - accepted limit: for `rows`, `cell` and `text`, a contradiction that shows only on the
     snapshot of a step that goes on is not seen, and another run that ends on the screen and
     passes makes the criterion `met`. That snapshot cannot be told from the false `out` this
-    removes;
+    removes. The same holds for a step whose closing repeat (or `after` interaction) was never
+    attempted: its observations are `unknown`, and a clean run makes the criterion `met`; such
+    a step, like one that goes on, is read by the contradiction searches and not by the judge
+    for the block (untranslated text on it is still `not_met`);
   - the plan reports, per candidate and block, the step read and whether it ends on the
     block's screen (`reads`, `ends_step`), and its format is 2 (`Plan.plan_format/0`, the
     candidate's `versions.plan_format`), so candidates compiled under the old rule are told

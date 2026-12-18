@@ -14,7 +14,8 @@ defmodule AshAcceptance.Test.SettledJourneys do
     * `admin_opens_member_fills`: the admin opens; a member opens and fills;
     * `two_screens`: open people, then open assets, in one step;
     * `fr_open_then_fill`, `fr_open_only`, `fr_fill_then_fill_again`: French
-      runs (`fill_and_submit`, then `fill_again`).
+      runs (`fill_and_submit`, then `fill_again`);
+    * `fr_open_fill_open`: open, fill, open again, in French.
   """
 
   use AshJourneys.Journeys,
@@ -248,6 +249,26 @@ defmodule AshAcceptance.Test.SettledJourneys do
     step :fill_again, as: :admin do
       fill "form.create", email: "other@example.com"
       say "Fill the form again."
+    end
+  end
+
+  journey :fr_open_fill_open do
+    version 1
+    purpose [:acceptance]
+    kind :how_to
+    title "Start, then reopen people, in French"
+    goal "People are listed."
+    outcome "People are listed."
+    locales [:fr]
+
+    persona :admin, :tenant_admin
+    world bind: [admin: {:user, :admin}]
+
+    step :start_then_reopen, as: :admin do
+      open :people
+      fill "form.create", email: "new@example.com"
+      open :people
+      say "Start typing, then reopen the list."
     end
   end
 end

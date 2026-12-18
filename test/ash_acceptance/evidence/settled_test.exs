@@ -366,6 +366,35 @@ defmodule AshAcceptance.Evidence.SettledTest do
                criterion["contradiction_facts"]
     end
 
+    test "on a step whose closing repeat was never attempted, beside a clean run" do
+      js = journeys(["fr_open_fill_open", "fr_open_only"])
+
+      # open, fill (failed), open (not attempted): the step's last interaction
+      # is the act again, but it never ran, so the step is not the block's
+      # screen and the contradiction search reads it.
+      stopped =
+        run_of(
+          js,
+          "fr_open_fill_open",
+          [
+            step("start_then_reopen", "admin",
+              status: :failed,
+              a11y: a11y(@en),
+              interactions: interactions(~w(open fill), %{1 => "failed"})
+            )
+          ],
+          "ci-1",
+          "fr"
+        )
+
+      criterion = compiled(spec(@french), js, [stopped, clean_fr(js)])
+
+      assert criterion["verdict"] == "not_met"
+
+      assert [%{"step" => "start_then_reopen", "partition" => "out"}] =
+               criterion["contradiction_facts"]
+    end
+
     test "on the step after the candidate, as before" do
       js = journeys(["fr_fill_then_fill_again", "fr_open_only"])
 

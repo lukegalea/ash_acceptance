@@ -338,4 +338,245 @@ defmodule Mix.Tasks.AshAcceptanceCertifyTest do
     assert Exception.message(error) =~ "the attestations file does not read"
     refute File.exists?(out)
   end
+
+  describe "--bands" do
+    defp write_bands(root, json) do
+      path = Path.join(root, "bands-#{System.unique_integer([:positive])}.json")
+      File.write!(path, Jason.encode!(json))
+      path
+    end
+
+    defp table(overrides \\ %{}),
+      do:
+        Map.merge(
+          %{
+            "version" => "bt-1",
+            "certified_by" => "Hari (hsubramaniam)",
+            "certified_at" => "2026-12-18T10:00:00Z",
+            "family" => "stub"
+          },
+          overrides
+        )
+
+    defp candidate(out), do: out |> Path.join("candidate.json") |> File.read!() |> Jason.decode!()
+
+    defp criterion(out, id), do: Enum.find(candidate(out)["criteria"], &(&1["id"] == id))
+
+    defp ledger_verdicts(out) do
+      out
+      |> Path.join("ledger.jsonl")
+      |> File.stream!()
+      |> Enum.map(&Jason.decode!/1)
+      |> Enum.filter(&(&1["answer_kind"] == "verdict"))
+    end
+
+    test "with no table the judged criterion is review; under a certified one it is met, and the table is recorded",
+         %{root: root, runs: runs} do
+      RunDirs.write(runs, revoke("en"))
+      RunDirs.write(runs, revoke("fr"))
+      without = Path.join(root, "without-bands")
+      with_bands = Path.join(root, "with-bands")
+
+      Mix.Task.rerun("ash_acceptance.certify", args(runs, without))
+      assert output() =~ "no certified band table: every judged result is review"
+
+      Mix.Task.rerun(
+        "ash_acceptance.certify",
+        args(runs, with_bands) ++ ["--bands", write_bands(root, table())]
+      )
+
+      assert output() =~
+               "judged results banded under band table bt-1 certified by Hari (hsubramaniam) " <>
+                 "at 2026-12-18T10:00:00Z (family stub)"
+
+      # OFF-1/AC-3 is the judged observation: the stub's supports cites the
+      # first shortlisted atom.
+      assert criterion(without, "OFF-1/AC-3")["verdict"] == "review"
+
+      assert [%{"band" => "review", "band_table_version" => nil}] =
+               criterion(without, "OFF-1/AC-3")["judged"]
+
+      assert criterion(with_bands, "OFF-1/AC-3")["verdict"] == "met"
+
+      assert [%{"band" => "admitted", "band_table_version" => "bt-1"}] =
+               criterion(with_bands, "OFF-1/AC-3")["judged"]
+
+      judge = candidate(with_bands)["versions"]["judge"]
+      assert judge["band_table"] == "bt-1"
+      assert judge["band_table_certification"] == table()
+      assert candidate(without)["versions"]["judge"]["band_table_certification"] == nil
+
+      # Every verdict the ledger recorded carries the version it was admitted under.
+      assert Enum.all?(ledger_verdicts(with_bands), &(&1["band_table_version"] == "bt-1"))
+      assert Enum.all?(ledger_verdicts(without), &(&1["band_table_version"] == nil))
+    end
+
+    test "stage 3 answering the opposite at 0.5 holds the verdict back, even under the table",
+         %{root: root, runs: runs, out: out} do
+      RunDirs.write(runs, revoke("en"))
+      RunDirs.write(runs, revoke("fr"))
+
+      # Stage 3 says contradicts at exactly 0.5 for every atom of the runs
+      # (the canary's own atom still answers supports, so the judge readies);
+      # the verdict still says supports, citing one of them.
+      decide = fn text ->
+        if text == ~s(- heading "People" [level=1]),
+          do: {"supports", 0.9},
+          else: {"contradicts", 0.5}
+      end
+
+      Application.put_env(:ash_acceptance, :judge, StubJudge.config(decider: [decide: decide]))
+
+      Mix.Task.rerun(
+        "ash_acceptance.certify",
+        args(runs, out) ++ ["--bands", write_bands(root, table())]
+      )
+
+      _ = output()
+
+      ac3 = criterion(out, "OFF-1/AC-3")
+      assert ac3["verdict"] == "review"
+
+      assert Enum.all?(
+               ac3["judged"],
+               &(&1["band"] == "review" and &1["band_table_version"] == nil)
+             )
+    end
+
+    test "a configured table without certified_by is no table: judged results stay review",
+         %{runs: runs, out: out} do
+      RunDirs.write(runs, revoke("en"))
+      RunDirs.write(runs, revoke("fr"))
+
+      Application.put_env(
+        :ash_acceptance,
+        :judge,
+        StubJudge.config(
+          settings: [band_table: %AshAcceptance.Bands{version: "bt-1", certified_by: ""}]
+        )
+      )
+
+      Mix.Task.rerun("ash_acceptance.certify", args(runs, out))
+      assert output() =~ "no certified band table"
+      assert criterion(out, "OFF-1/AC-3")["verdict"] == "review"
+      assert candidate(out)["versions"]["judge"]["band_table"] == nil
+    end
+
+    test "replaces the configured table", %{root: root, runs: runs, out: out} do
+      RunDirs.write(runs, revoke("en"))
+      RunDirs.write(runs, revoke("fr"))
+
+      configured = %AshAcceptance.Bands{
+        version: "bt-config",
+        certified_by: "someone",
+        family: "stub"
+      }
+
+      Application.put_env(
+        :ash_acceptance,
+        :judge,
+        StubJudge.config(settings: [band_table: configured])
+      )
+
+      Mix.Task.rerun(
+        "ash_acceptance.certify",
+        args(runs, out) ++ ["--bands", write_bands(root, table())]
+      )
+
+      _ = output()
+
+      assert candidate(out)["versions"]["judge"]["band_table"] == "bt-1"
+      assert [%{"band_table_version" => "bt-1"}] = criterion(out, "OFF-1/AC-3")["judged"]
+    end
+
+    test "a file that is not a certified table refuses, and nothing is written",
+         %{root: root, runs: runs, out: out} do
+      RunDirs.write(runs, revoke("en"))
+      future = DateTime.utc_now() |> DateTime.add(3600) |> DateTime.to_iso8601()
+
+      cases = [
+        {write_bands(root, Map.delete(table(), "certified_by")), "must name who certified it"},
+        {write_bands(root, Map.delete(table(), "version")), "must name its version"},
+        {write_bands(root, table(%{"certified_at" => future})), "is later than now"},
+        {write_bands(root, table(%{"certified_at" => "18 Dec"})), "does not read as an ISO8601"},
+        {write_bands(root, table(%{"admit_at" => "0.4"})), ~s(names "admit_at")},
+        {Path.join(root, "missing.json"), "cannot be read"}
+      ]
+
+      broken = Path.join(root, "broken.json")
+      File.write!(broken, "{not json")
+
+      for {path, why} <- cases ++ [{broken, "not valid JSON"}] do
+        error =
+          assert_raise Mix.Error, fn ->
+            Mix.Task.rerun("ash_acceptance.certify", args(runs, out) ++ ["--bands", path])
+          end
+
+        assert Exception.message(error) =~ "the band table file does not read"
+        assert Exception.message(error) =~ why
+        refute File.exists?(out)
+      end
+    end
+
+    test "a table certified for another model family refuses before anything is judged",
+         %{root: root, runs: runs, out: out} do
+      RunDirs.write(runs, revoke("en"))
+      RunDirs.write(runs, revoke("fr"))
+
+      error =
+        assert_raise Mix.Error, fn ->
+          Mix.Task.rerun(
+            "ash_acceptance.certify",
+            args(runs, out) ++
+              ["--bands", write_bands(root, table(%{"family" => "openai/gpt-x"}))]
+          )
+        end
+
+      assert Exception.message(error) =~
+               ~s(band table bt-1 was certified for model family "openai/gpt-x", but the judge's decider is "stub" and verdicter is "stub")
+
+      refute File.exists?(Path.join(out, "candidate.json"))
+      refute File.exists?(Path.join(out, "ledger.jsonl"))
+
+      # A judge whose verdicter is another model than its decider is under no
+      # one family's table.
+      Application.put_env(:ash_acceptance, :judge, StubJudge.config(verdicter: [model: "other"]))
+
+      error =
+        assert_raise Mix.Error, fn ->
+          Mix.Task.rerun(
+            "ash_acceptance.certify",
+            args(runs, out) ++ ["--bands", write_bands(root, table())]
+          )
+        end
+
+      assert Exception.message(error) =~ ~s(verdicter is "other")
+      refute File.exists?(Path.join(out, "candidate.json"))
+    end
+
+    test "the bands task writes what certify reads", %{root: root, runs: runs, out: out} do
+      RunDirs.write(runs, revoke("en"))
+      RunDirs.write(runs, revoke("fr"))
+      path = Path.join(root, "bands.json")
+
+      Mix.Task.rerun("ash_acceptance.bands", [
+        "--version",
+        "bt-7",
+        "--by",
+        "Hari (hsubramaniam)",
+        "--family",
+        "stub",
+        "--at",
+        "2026-12-18T10:00:00Z",
+        "--out",
+        path
+      ])
+
+      Mix.Task.rerun("ash_acceptance.certify", args(runs, out) ++ ["--bands", path])
+      _ = output()
+
+      assert criterion(out, "OFF-1/AC-3")["verdict"] == "met"
+      assert candidate(out)["versions"]["judge"]["band_table_certification"]["version"] == "bt-7"
+    end
+  end
 end

@@ -56,7 +56,9 @@ defmodule AshAcceptance.Certification do
   approvers, the author, every waiver (criterion, reason, by) and decision,
   every criterion's verdict, every attested prose criterion with its attester
   (`attestations`), every evidence atom's digest, and the model, prompt and
-  band-table versions. It carries no cryptographic signature: the
+  band-table versions with the band table's certification (who certified it,
+  when, for which model family: `bandTableCertification`). It carries no
+  cryptographic signature: the
   approvals are the host's recorded signatures, and the statement is the
   export of them, checked by `verify_statement/3`.
 
@@ -401,6 +403,7 @@ defmodule AshAcceptance.Certification do
             "models" => judge["components"],
             "prompts" => judge["prompts"],
             "bandTable" => judge["band_table"],
+            "bandTableCertification" => judge["band_table_certification"],
             "candidate" => Map.delete(candidate["versions"] || %{}, "judge")
           }
         }
@@ -469,7 +472,8 @@ defmodule AshAcceptance.Certification do
   stored ones, and every stored signature binds that digest; its attested
   prose criteria and their attesters are the candidate's; there are at
   least two distinct approvers, none of them the author; and it names the
-  candidate's model, prompt and band-table versions. `opts`: `manifests`, a
+  candidate's model, prompt and band-table versions and the band table's
+  certification. `opts`: `manifests`, a
   map of run uri (as in `inputAttestations`) to the SHA-256 of the manifest
   the host stores (for an agent run, of its record, `AshAcceptance.AgentRun.digest/1`;
   for an evidence record, `AshAcceptance.EvidenceRecord.digest/1` of the record
@@ -536,7 +540,11 @@ defmodule AshAcceptance.Certification do
       {get_in(c, ["versions", "models"]) != judge["components"] or
          get_in(c, ["versions", "prompts"]) != judge["prompts"] or
          get_in(c, ["versions", "bandTable"]) != judge["band_table"],
-       "it does not name the candidate's model, prompt and band-table versions"}
+       "it does not name the candidate's model, prompt and band-table versions"},
+      # A statement written before the certification was recorded has none; its
+      # candidate cannot have one either.
+      {get_in(c, ["versions", "bandTableCertification"]) != judge["band_table_certification"],
+       "it does not name who certified the candidate's band table"}
     ]
 
     manifests =

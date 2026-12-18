@@ -171,7 +171,7 @@ defmodule AshAcceptance.CertificationTest do
     end
 
     test "under a certified band table the admitted result is no item" do
-      table = %Bands{version: "bt-1", certified_by: "qa lead"}
+      table = %Bands{version: "bt-1", certified_by: "qa lead", family: "stub"}
       c = compile([revoke("en"), revoke("fr")], judge: judge(settings: [band_table: table]))
       assert Review.items(c) == []
     end
@@ -659,6 +659,57 @@ defmodule AshAcceptance.CertificationTest do
       assert Map.has_key?(c["versions"], "bandTable")
 
       assert :ok = Certification.verify_statement(s, cert)
+    end
+
+    test "names the band table its judged results were admitted under, and who certified it" do
+      table = %Bands{
+        version: "bt-9",
+        certified_by: "Hari (hsubramaniam)",
+        certified_at: "2026-12-18T10:00:00Z",
+        family: "stub"
+      }
+
+      c =
+        compile([revoke("en"), revoke("fr")],
+          attestations: attested(),
+          judge: judge(settings: [band_table: table])
+        )
+
+      cert = c |> cert(decide_all(c)) |> sign("qa-1") |> sign("qa-2")
+      {:ok, s} = Certification.statement(cert, @opts)
+      versions = s["predicate"]["certification"]["versions"]
+      assert versions["bandTable"] == "bt-9"
+
+      assert versions["bandTableCertification"] == %{
+               "version" => "bt-9",
+               "certified_by" => "Hari (hsubramaniam)",
+               "certified_at" => "2026-12-18T10:00:00Z",
+               "family" => "stub"
+             }
+
+      assert :ok = Certification.verify_statement(s, cert)
+
+      for tampered <- [
+            put_in(
+              s,
+              [
+                "predicate",
+                "certification",
+                "versions",
+                "bandTableCertification",
+                "certified_by"
+              ],
+              "someone else"
+            ),
+            update_in(
+              s,
+              ["predicate", "certification", "versions"],
+              &Map.delete(&1, "bandTableCertification")
+            )
+          ] do
+        assert {:error, reasons} = Certification.verify_statement(tampered, cert)
+        assert Enum.any?(reasons, &(&1 =~ "who certified the candidate's band table"))
+      end
     end
 
     test "records each waiver by criterion, reason and its author" do

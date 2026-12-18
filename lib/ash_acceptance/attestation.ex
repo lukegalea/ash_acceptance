@@ -13,8 +13,7 @@ defmodule AshAcceptance.Attestation do
   the file, never overwriting another criterion's entry.
   """
 
-  alias AshAcceptance.{Compile, Specs}
-  alias AshAcceptance.Gate
+  alias AshAcceptance.{Compile, Gate, Json, Specs}
 
   @doc """
   Loads an attestations file: a JSON object of criterion id => attestation
@@ -39,59 +38,28 @@ defmodule AshAcceptance.Attestation do
   end
 
   # An object may name the same key twice; Jason keeps the first of a
-  # duplicated key, so a signer would not see the other. Read once with the
-  # objects' order kept, refuse any duplicated key at any level, then read
-  # plainly.
+  # duplicated key, so a signer would not see the other: refused at any level.
   defp decode(bytes) do
-    case Jason.decode(bytes, objects: :ordered_objects) do
-      {:ok, %Jason.OrderedObject{} = ordered} ->
-        with :ok <- no_duplicate_keys(ordered),
-             {:ok, entries} <- Jason.decode(bytes),
-             :ok <- entries(entries) do
-          {:ok, entries}
-        end
+    case Json.decode_unique(bytes) do
+      {:ok, entries} when is_map(entries) ->
+        with :ok <- entries(entries), do: {:ok, entries}
 
       {:ok, _other} ->
         {:error, "attestations file must be a JSON object of criterion id => attestation"}
+
+      {:error, {:duplicate_key, key}} ->
+        {:error, "attestations file names #{inspect(key)} more than once"}
 
       error ->
         error
     end
   end
 
-  defp no_duplicate_keys(%Jason.OrderedObject{values: pairs}) do
-    pairs
-    |> Enum.frequencies_by(fn {key, _} -> key end)
-    |> Enum.find(fn {_key, count} -> count > 1 end)
-    |> case do
-      nil ->
-        Enum.find_value(pairs, fn {_key, value} -> nested_duplicate(value) end) || :ok
-
-      {key, _count} ->
-        {:error, "attestations file names #{inspect(key)} more than once"}
-    end
-  end
-
-  defp no_duplicate_keys(_other), do: :ok
-
-  defp nested_duplicate(%Jason.OrderedObject{} = object) do
-    case no_duplicate_keys(object) do
-      :ok -> nil
-      error -> error
-    end
-  end
-
-  defp nested_duplicate(list) when is_list(list), do: Enum.find_value(list, &nested_duplicate/1)
-  defp nested_duplicate(_other), do: nil
-
-  defp entries(json) when is_map(json) do
+  defp entries(json) do
     if Enum.all?(json, fn {_id, entry} -> is_map(entry) end),
       do: :ok,
       else: {:error, "attestations file must be a JSON object of criterion id => attestation"}
   end
-
-  defp entries(_other),
-    do: {:error, "attestations file must be a JSON object of criterion id => attestation"}
 
   @doc """
   The attestation entry for criterion `id` of the declared criteria

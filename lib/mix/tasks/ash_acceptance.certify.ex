@@ -1,7 +1,7 @@
 defmodule Mix.Tasks.AshAcceptance.Certify do
   @shortdoc "Compiles a certification candidate from recorded runs, with no database"
   @moduledoc """
-  `mix ash_acceptance.certify RUNS_DIR --out DIR --commit SHA --tree-id SHA [--world MODULE] [--checks PATH] [--attestations PATH] [--specs M1,M2] [--journeys J1,J2]`
+  `mix ash_acceptance.certify RUNS_DIR --out DIR --commit SHA --tree-id SHA [--world MODULE] [--checks PATH] [--attestations PATH] [--bands PATH] [--specs M1,M2] [--journeys J1,J2]`
 
   Reads every run manifest under `RUNS_DIR`, compiles the declared criteria
   against the declared journeys for the tree `--commit`/`--tree-id` name, with
@@ -25,14 +25,20 @@ defmodule Mix.Tasks.AshAcceptance.Certify do
   (`AshAcceptance.Attestation`): criterion id => who attests a criterion, as
   `mix ash_acceptance.attest` writes it. An attested criterion with an
   attestation for its current wording is `attested`; one set aside is named
-  with why. A manifest, checks file or attestations file that does not read
+  with why. `--bands PATH` names the band table a person certified
+  (`AshAcceptance.Bands`, as `mix ash_acceptance.bands` writes it), handed to
+  the judge as its band table in place of any configured one: a judged result
+  it admits is a fact; without a certified table every judged result is
+  `review`. The candidate's `versions` record the table, and the statement
+  of a signed certification names it. A manifest, checks file, attestations
+  file or band table file that does not read (or is not a certified table)
   refuses the compile.
   `--specs` and `--journeys` override `config :ash_acceptance, specs:` and
   `config :ash_journeys, journeys:` with comma-separated module names.
 
   A run of another tree, a retried or flaky run, is listed in the candidate's
-  `excluded` and printed, and not kept. A manifest, a checks file or an
-  attestations file that does not read, a refusal (the output already holds
+  `excluded` and printed, and not kept. A manifest, a checks file, an
+  attestations file or a band table file that does not read, a refusal (the output already holds
   a candidate or a ledger, a SHA that is not full), and an unavailable
   judge, each exit non-zero with
   why, and nothing is written.
@@ -49,6 +55,7 @@ defmodule Mix.Tasks.AshAcceptance.Certify do
     world: :string,
     checks: :string,
     attestations: :string,
+    bands: :string,
     specs: :string,
     journeys: :string
   ]
@@ -72,7 +79,8 @@ defmodule Mix.Tasks.AshAcceptance.Certify do
   defp usage_message,
     do:
       "usage: mix ash_acceptance.certify RUNS_DIR --out DIR --commit SHA --tree-id SHA " <>
-        "[--world MODULE] [--checks PATH] [--attestations PATH] [--specs M1,M2] [--journeys J1,J2]"
+        "[--world MODULE] [--checks PATH] [--attestations PATH] [--bands PATH] " <>
+        "[--specs M1,M2] [--journeys J1,J2]"
 
   defp certify(runs_dir, opts) do
     Mix.Task.run("compile")
@@ -85,6 +93,7 @@ defmodule Mix.Tasks.AshAcceptance.Certify do
            world: world(opts[:world]),
            checks: opts[:checks],
            attestations: opts[:attestations],
+           bands: opts[:bands],
            specs: Mix.AshAcceptance.modules(opts[:specs]),
            journeys: Mix.AshAcceptance.modules(opts[:journeys])
          ) do
@@ -115,9 +124,24 @@ defmodule Mix.Tasks.AshAcceptance.Certify do
     ([
        "ash_acceptance.certify: #{verdicts(candidate.summary)} for commit " <>
          String.slice(candidate.tree["commit"], 0, 12),
+       "ash_acceptance.certify: " <> band_table(candidate.versions["judge"]),
        "ash_acceptance.certify: wrote candidate.json, ledger.jsonl and #{kept} runs in #{out}"
      ] ++ Enum.map(excluded, &excluded_line/1))
     |> Enum.join("\n")
+  end
+
+  defp band_table(nil), do: "no criterion was judged"
+
+  defp band_table(judge) do
+    case judge["band_table_certification"] do
+      %{"version" => version, "certified_by" => by} = t ->
+        "judged results banded under band table #{version} certified by #{by}" <>
+          if(t["certified_at"], do: " at #{t["certified_at"]}", else: "") <>
+          if(t["family"], do: " (family #{t["family"]})", else: "")
+
+      nil ->
+        "no certified band table: every judged result is review"
+    end
   end
 
   defp verdicts(summary) do

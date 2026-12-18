@@ -61,7 +61,7 @@ defmodule AshAcceptance.CompileTest do
   end
 
   test "the candidate carries verdicts, evidence digests, and model, prompt and band-table versions" do
-    table = %Bands{version: "bt-7", certified_by: "qa lead"}
+    table = %Bands{version: "bt-7", certified_by: "qa lead", family: "stub"}
 
     {:ok, candidate} =
       compile([revoke("en"), revoke("fr")], judge: judge(settings: [band_table: table]))
@@ -262,7 +262,7 @@ defmodule AshAcceptance.CompileTest do
     end
 
     test "even when every judged result is admitted" do
-      table = %Bands{version: "bt-1", certified_by: "qa lead"}
+      table = %Bands{version: "bt-1", certified_by: "qa lead", family: "stub"}
 
       {:ok, candidate} =
         compile([revoke("fr"), browse("fr", ~s(- heading "People" [level=1]))],
@@ -303,7 +303,7 @@ defmodule AshAcceptance.CompileTest do
 
       assert ac1["verdict"] == "review"
 
-      table = %Bands{version: "bt-1", certified_by: "qa lead"}
+      table = %Bands{version: "bt-1", certified_by: "qa lead", family: "stub"}
 
       {:ok, candidate} =
         compile([revoke("en"), revoke("fr")],
@@ -341,7 +341,7 @@ defmodule AshAcceptance.CompileTest do
   end
 
   test "a prose criterion is review, never admitted, even under a certified band table" do
-    table = %Bands{version: "bt-1", certified_by: "qa lead"}
+    table = %Bands{version: "bt-1", certified_by: "qa lead", family: "stub"}
 
     prose = [
       %{
@@ -528,7 +528,7 @@ defmodule AshAcceptance.CompileTest do
 
       assert {:blocked, [%{"id" => "OFF-1/AC-3", "verdict" => "review"}]} = Gate.check(candidate)
 
-      table = %Bands{version: "bt-1", certified_by: "qa lead"}
+      table = %Bands{version: "bt-1", certified_by: "qa lead", family: "stub"}
 
       {:ok, candidate} =
         compile([revoke("en"), revoke("fr")],

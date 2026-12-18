@@ -426,8 +426,21 @@ defmodule AshAcceptance.Packet do
           figure <- step["figures"],
           do: Map.take(figure, ["name", "sha256", "raster_sha256"])
         ),
+      "band_table" => band_table(candidate),
       "html_sha256" => Evidence.Atom.sha256(html)
     }
+  end
+
+  # The band table the candidate's judged results were banded under, as the
+  # candidate records it (`AshAcceptance.Bands.record/1`): `nil` with no
+  # certified table, or when nothing was judged. A candidate compiled before
+  # the certification was recorded names only the version.
+  defp band_table(candidate) do
+    case get_in(candidate, ["versions", "judge"]) do
+      %{"band_table_certification" => table} -> table
+      %{"band_table" => version} when is_binary(version) -> %{"version" => version}
+      _ -> nil
+    end
   end
 
   defp render_html(candidate, criteria, runs) do
@@ -450,7 +463,9 @@ defmodule AshAcceptance.Packet do
       "<p><a href=\"candidate.json\">Download the verified candidate JSON</a></p>",
       "<p class=\"summary\">",
       summary_text(summary),
-      "</p></header>",
+      "</p>",
+      band_table_html(candidate),
+      "</header>",
       "<nav><h2>Acceptance criteria</h2><ol>",
       Enum.map(criteria, &criterion_link/1),
       "</ol><h2>Journey runs</h2><ol>",
@@ -686,6 +701,37 @@ defmodule AshAcceptance.Packet do
       end),
       "</ul></details>"
     ]
+  end
+
+  defp band_table_html(candidate) do
+    judged? = get_in(candidate, ["versions", "judge"]) != nil
+
+    case band_table(candidate) do
+      %{"version" => version, "certified_by" => by} = table ->
+        [
+          "<p class=\"band-table\"><strong>Band table ",
+          escape(version),
+          "</strong>, certified by ",
+          escape(by),
+          if(table["certified_at"], do: [" at ", escape(table["certified_at"])], else: ""),
+          if(table["family"], do: [" for model family ", escape(table["family"])], else: ""),
+          ". A judged result it admits is a fact; any other judged result is review.</p>"
+        ]
+
+      %{"version" => version} ->
+        [
+          "<p class=\"band-table\"><strong>Band table ",
+          escape(version),
+          "</strong> (who certified it was not recorded in this candidate). ",
+          "A judged result it admits is a fact; any other judged result is review.</p>"
+        ]
+
+      nil when judged? ->
+        "<p class=\"band-table\"><strong>No certified band table.</strong> Every judged result is review until a person certifies one.</p>"
+
+      nil ->
+        ""
+    end
   end
 
   defp summary_text(summary) do

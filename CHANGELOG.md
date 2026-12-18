@@ -10,15 +10,25 @@ First version.
   not declared `attested by:`, a retired criterion, a blank attester, a `--at` that is not
   ISO8601 and an `--out` file that does not read each refuse, and nothing is written. The file
   it reads may not name a criterion twice.
-- An observe block whose observations read the step's snapshot (`rows`, `cell`, `text`,
-  `untranslated`) is located only at a step that ends on its screen: its last interaction
-  (the act, for a block with no `after`) is the last its step performs, and its last
-  `after` interaction is the first such match. A step that went on to another interaction
-  (a search, then a click through to a record) was read as if its end-of-step snapshot were
-  the screen after the block's interaction, which gave false `out` facts (and could give
-  false `in` ones). The plan (`AshAcceptance.Plan`) and the evidence compiler share the rule
-  through `Evidence.Observe.locate/5`, so a journey whose every match goes on is no
-  candidate. Blocks of expectation-backed or judged observations are located as before.
+- A step that goes on past the interaction an observe block observes after is no longer read as
+  that screen. The step's snapshot is taken when the step ends: a step that searched and then
+  clicked through to a record was read as the search's results, which gave false `out` facts
+  (and could give false `in` ones). Now:
+  - the act and each `after` interaction are still the first match, in order, and an `after`
+    interaction is matched only in a step taken as the criterion's role (before, another
+    persona's later step could be the one read);
+  - a block reads a step that "ends on its screen" when the last interaction the step performs
+    is the block's last one (the act, with no `after`; the same interaction again counts);
+  - in a step that goes on, a failed act or `after` interaction is still `out`, but `rows`,
+    `cell`, `text` and `untranslated` are `unknown`: that snapshot neither supports nor
+    contradicts the block, so a contradiction visible only there is not seen. Expectation-backed
+    observations are unaffected;
+  - the plan reports, per candidate and block, the step read and whether it ends on the
+    block's screen (`reads`, `ends_step`), and its format is 2 (`Plan.plan_format/0`, the
+    candidate's `versions.plan_format`), so candidates compiled under the old rule are told
+    apart;
+  - a plan whose blocks are each located after some candidate, but none after all, is
+    `unreachable` (`missing after`), where it raised before.
 - `mix ash_acceptance.certify --world MODULE` passes the host's `AshAcceptance.Evidence.World`
   through to the compile (`Certify.compile/2`'s `world:` already took it; the task had no way
   to name one, so a certifying run from the task read every fixture as unknown and every

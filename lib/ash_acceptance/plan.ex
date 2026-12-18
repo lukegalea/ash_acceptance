@@ -18,11 +18,11 @@ defmodule AshAcceptance.Plan do
     6. `app`: the step walks the criterion's app (the IRs' `"app"`, absent for
        the default app on both sides);
     7. `after`: each observe block's `after` interactions follow it, in order, in
-       the same journey, each in a step walking the block's app; a block that
-       reads the step's snapshot (`rows`, `cell`, `text`, `untranslated`) needs
-       its last interaction (the act, with no `after`) to be the last its step
-       performs, so the snapshot is the screen it observes
-       (`AshAcceptance.Evidence.Observe.locate/5`);
+       the same journey, each in a step walking the block's app and taken as the
+       criterion's role (`AshAcceptance.Evidence.Observe.locate/5`). Each
+       candidate names, per block, the step it reads and whether that step ends
+       on the block's screen (`reads`); where it does not, the block's
+       snapshot-reading observations are `unknown` in that run;
     8. `locale` and `stack`: its journey runs in at least one of the criterion's
        locales and stacks (when it names any).
 
@@ -45,12 +45,20 @@ defmodule AshAcceptance.Plan do
   alias AshAcceptance.{Journeys, Specs, Vocabulary}
   alias AshAcceptance.Evidence.Observe
 
-  @format 1
+  # 2: candidates name the step each block reads and whether that step ends
+  # on the block's screen (`reads`); `after` interactions match only in steps
+  # taken as the criterion's role.
+  @format 2
 
   @typedoc "The report: JSON data with string keys."
   @type report :: %{String.t() => term()}
 
   @statuses ~w(reachable partial unreachable attested check retired)
+
+  @doc "The report format this module writes (`format` in the report, `plan_format` in a candidate's versions)."
+  @spec plan_format() :: pos_integer()
+  def plan_format, do: @format
+
   @doc "The plan of `criteria` (`AshAcceptance.Specs.declared/0`) against `journeys` (`AshJourneys.Lock.declared/0`)."
   @spec plan(Specs.declared(), %{String.t() => %{ir: map()}}) :: report()
   def plan(criteria, journeys) do
@@ -281,47 +289,85 @@ defmodule AshAcceptance.Plan do
   defp act_text(%{"type" => type, "surface" => surface, "target" => target}),
     do: "#{type} #{target} on #{surface}"
 
-  # Each block must be located after the candidate as the evidence compiler
-  # locates it (`AshAcceptance.Evidence.Observe.locate/5`): its `after`
-  # interactions follow in order, and a block reading the step's snapshot is
-  # read only from a step that ends on the screen it observes.
+  # Each block located after the candidate as the evidence compiler locates it
+  # (`Observe.locate/5`); the candidate keeps where each block reads.
   defp afters(candidates, ir, default) do
-    located? = fn {%{journey: journey, step: step}, _index}, block ->
-      match?({:ok, _}, Observe.locate(ir, block, journey, step, default))
-    end
+    blocks = Enum.with_index(ir["observe"])
 
-    keep = Enum.filter(candidates, fn c -> Enum.all?(ir["observe"], &located?.(c, &1)) end)
+    located =
+      for {at, index} <- candidates do
+        reads =
+          for {block, bi} <- blocks do
+            {bi, Observe.locate(ir, block, at.journey, at.step, default)}
+          end
+
+        {at, index, reads}
+      end
+
+    keep =
+      for {at, index, reads} <- located,
+          Enum.all?(reads, &match?({_, {:ok, _}}, &1)),
+          do: {Map.put(at, :reads, for({bi, {:ok, l}} <- reads, do: {bi, l})), index}
 
     case keep do
       [] ->
-        block = Enum.find(ir["observe"], fn b -> not Enum.any?(candidates, &located?.(&1, b)) end)
-        {:missing, missing("after", block["after"], after_detail(block))}
+        # Some block no candidate locates, or (each located somewhere) none
+        # that every block is located after.
+        bi =
+          Enum.find_value(blocks, fn {_block, bi} ->
+            if Enum.all?(located, fn {_, _, reads} ->
+                 elem(List.keyfind(reads, bi, 0), 1) == :error
+               end),
+               do: bi
+          end)
+
+        {:missing, after_missing(ir["observe"], bi)}
 
       keep ->
         {:ok, keep}
     end
   end
 
-  defp after_detail(%{"after" => []}),
-    do:
-      "no candidate step ends on the screen its act leaves (the step goes on to another interaction)"
+  defp after_missing(observe, nil) do
+    sequences = for %{"after" => [_ | _] = sequence} <- observe, do: sequence
 
-  defp after_detail(%{"after" => sequence}),
-    do:
-      "no candidate step is followed, in its journey, by #{Enum.map_join(sequence, ", then ", &act_text/1)}" <>
-        ", the last ending its step"
+    missing(
+      "after",
+      sequences,
+      "no candidate step is followed, in its journey, by every block's interactions: " <>
+        Enum.map_join(sequences, "; ", fn s -> Enum.map_join(s, ", then ", &act_text/1) end) <>
+        " (each is, after a different step)"
+    )
+  end
+
+  defp after_missing(observe, bi) do
+    sequence = Enum.at(observe, bi)["after"]
+
+    missing(
+      "after",
+      sequence,
+      "no candidate step is followed, in its journey, by " <>
+        Enum.map_join(sequence, ", then ", &act_text/1) <>
+        " in a step taken as the criterion's role"
+    )
+  end
 
   # Step 7: locales and stacks, each missing one reported.
   defp spread(ir, candidates) do
     steps =
       candidates
-      |> Enum.map(fn {%{journey: journey, step: step}, _index} ->
+      |> Enum.map(fn {%{journey: journey, step: step} = at, _index} ->
         %{
           "journey" => journey["id"],
           "version" => journey["version"],
           "step" => step,
           "locales" => journey["locales"],
-          "stacks" => Journeys.stacks(journey)
+          "stacks" => Journeys.stacks(journey),
+          "reads" =>
+            for(
+              {bi, l} <- at.reads,
+              do: %{"block" => bi, "step" => l.reads, "ends_step" => l.ends_step}
+            )
         }
       end)
       |> Enum.uniq()
@@ -376,6 +422,19 @@ defmodule AshAcceptance.Plan do
   @spec encode(report()) :: String.t()
   def encode(report), do: AshAcceptance.Json.encode!(report)
 
+  # Only what differs from "every block reads the candidate step, which ends on
+  # it" is written out.
+  defp reads_text(reads) do
+    case for(
+           r <- reads,
+           do:
+             "block #{r["block"]} reads #{r["step"]}#{if r["ends_step"], do: "", else: " (goes on: its snapshot is unknown)"}"
+         ) do
+      [] -> ""
+      parts -> "; " <> Enum.join(parts, ", ")
+    end
+  end
+
   @doc "The report as lines for a person."
   @spec format(report()) :: String.t()
   def format(report) do
@@ -395,7 +454,8 @@ defmodule AshAcceptance.Plan do
         candidates =
           for s <- c["candidates"],
               do:
-                "              <- #{s["journey"]} v#{s["version"]} step #{s["step"]} (#{Enum.join(s["locales"], ", ")})"
+                "              <- #{s["journey"]} v#{s["version"]} step #{s["step"]} (#{Enum.join(s["locales"], ", ")})" <>
+                  reads_text(s["reads"] || [])
 
         missing =
           for m <- c["missing"], do: "              missing #{m["dimension"]}: #{m["detail"]}"

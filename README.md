@@ -187,11 +187,23 @@ journeys of `config :ash_journeys, journeys: [...]`. A step is a candidate when
 its journey may evidence acceptance, it is taken as the criterion's role, its
 world binds the criterion's fixtures (and clock), it performs the criterion's
 `act`, any `observe after:` interactions follow it, and its journey runs in the
-criterion's locales and stacks. A block whose observations read the step's
-snapshot (`rows`, `cell`, `text`, `untranslated`) must end where its step ends:
-its last interaction (the act, with no `after`) is the last its step performs,
-since a step that searches and then clicks through has a snapshot of the page it
-clicked to, not of the search.
+criterion's locales and stacks. The act and each `after` interaction are the
+first match, in order; an `after` interaction is matched only in a step taken as
+the criterion's role, never another persona's.
+
+Each candidate names, per observe block, the step it reads and whether that
+step ends on the block's screen (`reads`, `ends_step`): whether the last
+interaction the step performs is the block's last one (the act, with no
+`after`). A step that searches and then clicks through to a record has a
+snapshot of the record, not of the search. In a step that goes on, the act and
+`after` interactions are still checked (one recorded as failed makes the block
+`out`), but the block's `rows`, `cell`, `text` and `untranslated` observations
+are `unknown` there: that snapshot neither supports nor contradicts them, so a
+contradiction that shows only on it is not seen. A criterion's observation is
+`met` in a locale only through a step that ends on its screen; end a journey
+step on the screen a criterion reads. Expectation-backed observations
+(`lands_on`, `record`, `request`, `served`, `visible`, `acknowledged`) read the
+step's own expectations and captures, and are unaffected.
 
 Each criterion is `reachable`, `partial` (some locale or stack has no candidate,
 each listed), `unreachable` (no candidate; the report names the dimension where

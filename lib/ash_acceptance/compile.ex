@@ -229,7 +229,7 @@ defmodule AshAcceptance.Compile do
           {:ok, at} <-
             [Observe.locate(ir, block, first.journey_ir, c["step"], env.default_app)] do
         reads = run_steps[at.reads] || placeholder(first, at.reads)
-        facts = Observe.block(env, bi, block, reads, [at.act | at.after], run_steps)
+        facts = Observe.block(env, bi, block, reads, [at.act | at.after], run_steps, at.ends_step)
         {bi, reads, Map.has_key?(run_steps, at.reads), facts}
       end
 
@@ -613,7 +613,7 @@ defmodule AshAcceptance.Compile do
     %{
       "candidate_format" => Candidate.format(),
       "ir_format" => AshAcceptance.Ir.format(),
-      "plan_format" => 1,
+      "plan_format" => Plan.plan_format(),
       "ash_acceptance" => to_string(Application.spec(:ash_acceptance, :vsn) || "dev"),
       "judge" => judge && Judge.versions(judge),
       "world" => world && inspect(world)

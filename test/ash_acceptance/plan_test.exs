@@ -9,7 +9,6 @@ defmodule AshAcceptance.PlanTest do
   import AshAcceptance.Test.SpecSource
 
   alias AshAcceptance.{Journeys, Plan, Specs}
-  alias AshAcceptance.Evidence.Observe
 
   defp journeys do
     {:ok, journeys} = AshJourneys.Lock.declared([AshAcceptance.Test.Journeys])
@@ -66,77 +65,116 @@ defmodule AshAcceptance.PlanTest do
            } = only(report)
   end
 
-  describe "a block that reads the snapshot reads a step that ends on its screen" do
-    defp settled_journeys(only \\ nil) do
+  describe "where a block reads, and whether that step ends on its screen" do
+    defp settled_journeys(only) do
       {:ok, journeys} = AshJourneys.Lock.declared([AshAcceptance.Test.SettledJourneys])
+      Map.filter(journeys, fn {_id, %{ir: ir}} -> ir["id"] in only end)
+    end
 
-      if only,
-        do: Map.filter(journeys, fn {_id, %{ir: ir}} -> ir["id"] == only end),
-        else: journeys
+    defp reads(entry, journey) do
+      Enum.find(entry["candidates"], &(&1["journey"] == journey))["reads"]
     end
 
     @after_fill "as :tenant_admin\nact open: :people\nobserve after: [fill: {:people, \"form.create\"}] do\n"
 
-    test "the fill a later step ends on is read, not the one a step goes on from" do
-      module = fresh(__MODULE__)
-      compile(module(module, criterion(@after_fill <> "  text includes: \"dana\"\nend")))
-      {:ok, declared} = Specs.declared([module])
-      journeys = settled_journeys()
+    test "the first fill is read, and the plan says whether its step ends on it" do
+      entry =
+        only(
+          plan(criterion(@after_fill <> "  text includes: \"People\"\nend"),
+            journeys: settled_journeys(["fill_then_submit", "open_then_fill"])
+          )
+        )
 
-      assert %{
-               "status" => "reachable",
-               "candidates" => [
-                 %{"journey" => "fill_then_fill_again", "step" => "fill_and_submit"}
-               ]
-             } = only(Plan.plan(declared, journeys))
+      assert entry["status"] == "reachable"
 
-      ir = declared["OFF-1/AC-1"].ir
+      assert [%{"block" => 0, "step" => "fill_and_submit", "ends_step" => false}] =
+               reads(entry, "fill_then_submit")
 
-      journey =
-        Enum.find_value(journeys, fn {_id, %{ir: j}} ->
-          j["id"] == "fill_then_fill_again" && j
-        end)
-
-      assert {:ok, %{reads: "fill_again", after: [{"fill_again", _}]}} =
-               Observe.locate(ir, hd(ir["observe"]), journey, "fill_and_submit")
+      assert [%{"block" => 0, "step" => "look_and_fill", "ends_step" => true}] =
+               reads(entry, "open_then_fill")
     end
 
-    test "a journey whose every fill goes on to another interaction is no candidate" do
+    test "an after interaction is matched only in a step taken as the criterion's role" do
+      # The member's later fill is not the admin's screen: the admin's own fill
+      # is read, and its step goes on to submit.
+      entry =
+        only(
+          plan(criterion(@after_fill <> "  text includes: \"People\"\nend"),
+            journeys: settled_journeys(["admin_then_member"])
+          )
+        )
+
+      assert [%{"step" => "admin_adds", "ends_step" => false}] =
+               reads(entry, "admin_then_member")
+
+      # Where only a member fills, no admin step is followed by a fill.
       report =
-        plan(criterion(@after_fill <> "  rows table: \"people\"\nend"),
-          journeys: settled_journeys("fill_then_submit")
+        plan(criterion(@after_fill <> "  text includes: \"People\"\nend"),
+          journeys: settled_journeys(["admin_opens_member_fills"])
         )
 
       assert %{"status" => "unreachable", "missing" => [missing]} = only(report)
       assert missing["dimension"] == "after"
-      assert missing["detail"] =~ "the last ending its step"
+      assert missing["detail"] =~ "in a step taken as the criterion's role"
     end
 
-    test "with no after, the act's step must end on the act's screen" do
+    test "blocks each located after another candidate, none after all, are unreachable and named" do
+      body = """
+      as :tenant_admin
+      act open: :people
+      observe after: [fill: {:people, "form.create"}] do
+        lands_on :people
+      end
+      observe after: [submit: {:people, "form.create"}] do
+        lands_on :people
+      end
+      """
+
       report =
-        plan(
-          criterion(
-            "as :tenant_admin\nact open: :people\nobserve do\n  rows table: \"people\"\nend"
-          ),
-          journeys: settled_journeys("fill_then_submit")
-        )
+        plan(criterion(body), journeys: settled_journeys(["open_then_fill", "open_then_submit"]))
 
       assert %{"status" => "unreachable", "missing" => [missing]} = only(report)
-      assert missing["detail"] =~ "no candidate step ends on the screen its act leaves"
+      assert missing["dimension"] == "after"
+      assert missing["detail"] =~ "by every block's interactions"
     end
 
-    test "an expectation-backed block is located where the step goes on" do
-      report =
-        plan(criterion(@after_fill <> "  lands_on :people\nend"),
-          journeys: settled_journeys("fill_then_submit")
+    test "a block with no after and one with an after: the candidate that locates both" do
+      body = """
+      as :tenant_admin
+      act open: :people
+      observe do
+        text includes: "People"
+      end
+      observe after: [fill: {:people, "form.create"}] do
+        lands_on :people
+      end
+      """
+
+      entry =
+        only(plan(criterion(body), journeys: settled_journeys(["open_then_fill", "open_only"])))
+
+      assert %{"status" => "reachable", "candidates" => [%{"journey" => "open_then_fill"} = c]} =
+               entry
+
+      assert [
+               %{"block" => 0, "step" => "look_and_fill", "ends_step" => false},
+               %{"block" => 1, "step" => "look_and_fill", "ends_step" => true}
+             ] = c["reads"]
+    end
+
+    test "a step that performs the act again last ends on it" do
+      entry =
+        only(
+          plan(
+            criterion(
+              "as :tenant_admin\nact open: :people\nobserve do\n  text includes: \"People\"\nend"
+            ),
+            journeys: settled_journeys(["open_fill_open"])
+          )
         )
 
-      assert %{
-               "status" => "reachable",
-               "candidates" => [
-                 %{"journey" => "fill_then_submit", "step" => "fill_and_submit"}
-               ]
-             } = only(report)
+      assert [%{"step" => "start_then_reopen", "ends_step" => true}] =
+               reads(entry, "open_fill_open")
     end
   end
 

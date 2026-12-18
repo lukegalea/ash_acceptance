@@ -18,7 +18,11 @@ defmodule AshAcceptance.Plan do
     6. `app`: the step walks the criterion's app (the IRs' `"app"`, absent for
        the default app on both sides);
     7. `after`: each observe block's `after` interactions follow it, in order, in
-       the same journey, each in a step walking the block's app;
+       the same journey, each in a step walking the block's app; a block that
+       reads the step's snapshot (`rows`, `cell`, `text`, `untranslated`) needs
+       its last interaction (the act, with no `after`) to be the last its step
+       performs, so the snapshot is the screen it observes
+       (`AshAcceptance.Evidence.Observe.locate/5`);
     8. `locale` and `stack`: its journey runs in at least one of the criterion's
        locales and stacks (when it names any).
 
@@ -39,6 +43,7 @@ defmodule AshAcceptance.Plan do
   """
 
   alias AshAcceptance.{Journeys, Specs, Vocabulary}
+  alias AshAcceptance.Evidence.Observe
 
   @format 1
 
@@ -276,44 +281,35 @@ defmodule AshAcceptance.Plan do
   defp act_text(%{"type" => type, "surface" => surface, "target" => target}),
     do: "#{type} #{target} on #{surface}"
 
+  # Each block must be located after the candidate as the evidence compiler
+  # locates it (`AshAcceptance.Evidence.Observe.locate/5`): its `after`
+  # interactions follow in order, and a block reading the step's snapshot is
+  # read only from a step that ends on the screen it observes.
   defp afters(candidates, ir, default) do
-    blocks =
-      for %{"after" => [_ | _] = sequence} = block <- ir["observe"],
-          do: {sequence, block_app(ir, block, default)}
+    located? = fn {%{journey: journey, step: step}, _index}, block ->
+      match?({:ok, _}, Observe.locate(ir, block, journey, step, default))
+    end
 
-    keep =
-      Enum.filter(candidates, fn {%{journey: journey}, index} ->
-        rest =
-          journey
-          |> nodes()
-          |> Enum.drop(index + 1)
-          |> Enum.map(fn {at, _} -> at end)
-
-        Enum.all?(blocks, fn {sequence, app} ->
-          in_order?(sequence, Enum.filter(rest, &(&1.app == app)))
-        end)
-      end)
+    keep = Enum.filter(candidates, fn c -> Enum.all?(ir["observe"], &located?.(c, &1)) end)
 
     case keep do
       [] ->
-        {:missing,
-         missing(
-           "after",
-           blocks |> List.first() |> elem(0),
-           "no candidate step is followed, in its journey, by #{Enum.map_join(blocks |> List.first() |> elem(0), ", then ", &act_text/1)}"
-         )}
+        block = Enum.find(ir["observe"], fn b -> not Enum.any?(candidates, &located?.(&1, b)) end)
+        {:missing, missing("after", block["after"], after_detail(block))}
 
       keep ->
         {:ok, keep}
     end
   end
 
-  defp in_order?([], _nodes), do: true
-  defp in_order?(_wanted, []), do: false
+  defp after_detail(%{"after" => []}),
+    do:
+      "no candidate step ends on the screen its act leaves (the step goes on to another interaction)"
 
-  defp in_order?([act | rest] = wanted, [%{node: node} | nodes]) do
-    if performs?(node, act), do: in_order?(rest, nodes), else: in_order?(wanted, nodes)
-  end
+  defp after_detail(%{"after" => sequence}),
+    do:
+      "no candidate step is followed, in its journey, by #{Enum.map_join(sequence, ", then ", &act_text/1)}" <>
+        ", the last ending its step"
 
   # Step 7: locales and stacks, each missing one reported.
   defp spread(ir, candidates) do

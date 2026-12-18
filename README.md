@@ -187,7 +187,11 @@ journeys of `config :ash_journeys, journeys: [...]`. A step is a candidate when
 its journey may evidence acceptance, it is taken as the criterion's role, its
 world binds the criterion's fixtures (and clock), it performs the criterion's
 `act`, any `observe after:` interactions follow it, and its journey runs in the
-criterion's locales and stacks.
+criterion's locales and stacks. A block whose observations read the step's
+snapshot (`rows`, `cell`, `text`, `untranslated`) must end where its step ends:
+its last interaction (the act, with no `after`) is the last its step performs,
+since a step that searches and then clicks through has a snapshot of the page it
+clicked to, not of the search.
 
 Each criterion is `reachable`, `partial` (some locale or stack has no candidate,
 each listed), `unreachable` (no candidate; the report names the dimension where

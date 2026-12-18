@@ -9,6 +9,7 @@ defmodule AshAcceptance.PlanTest do
   import AshAcceptance.Test.SpecSource
 
   alias AshAcceptance.{Journeys, Plan, Specs}
+  alias AshAcceptance.Evidence.Observe
 
   defp journeys do
     {:ok, journeys} = AshJourneys.Lock.declared([AshAcceptance.Test.Journeys])
@@ -63,6 +64,80 @@ defmodule AshAcceptance.PlanTest do
              "status" => "reachable",
              "candidates" => [%{"journey" => "add_a_person", "step" => "add"}]
            } = only(report)
+  end
+
+  describe "a block that reads the snapshot reads a step that ends on its screen" do
+    defp settled_journeys(only \\ nil) do
+      {:ok, journeys} = AshJourneys.Lock.declared([AshAcceptance.Test.SettledJourneys])
+
+      if only,
+        do: Map.filter(journeys, fn {_id, %{ir: ir}} -> ir["id"] == only end),
+        else: journeys
+    end
+
+    @after_fill "as :tenant_admin\nact open: :people\nobserve after: [fill: {:people, \"form.create\"}] do\n"
+
+    test "the fill a later step ends on is read, not the one a step goes on from" do
+      module = fresh(__MODULE__)
+      compile(module(module, criterion(@after_fill <> "  text includes: \"dana\"\nend")))
+      {:ok, declared} = Specs.declared([module])
+      journeys = settled_journeys()
+
+      assert %{
+               "status" => "reachable",
+               "candidates" => [
+                 %{"journey" => "fill_then_fill_again", "step" => "fill_and_submit"}
+               ]
+             } = only(Plan.plan(declared, journeys))
+
+      ir = declared["OFF-1/AC-1"].ir
+
+      journey =
+        Enum.find_value(journeys, fn {_id, %{ir: j}} ->
+          j["id"] == "fill_then_fill_again" && j
+        end)
+
+      assert {:ok, %{reads: "fill_again", after: [{"fill_again", _}]}} =
+               Observe.locate(ir, hd(ir["observe"]), journey, "fill_and_submit")
+    end
+
+    test "a journey whose every fill goes on to another interaction is no candidate" do
+      report =
+        plan(criterion(@after_fill <> "  rows table: \"people\"\nend"),
+          journeys: settled_journeys("fill_then_submit")
+        )
+
+      assert %{"status" => "unreachable", "missing" => [missing]} = only(report)
+      assert missing["dimension"] == "after"
+      assert missing["detail"] =~ "the last ending its step"
+    end
+
+    test "with no after, the act's step must end on the act's screen" do
+      report =
+        plan(
+          criterion(
+            "as :tenant_admin\nact open: :people\nobserve do\n  rows table: \"people\"\nend"
+          ),
+          journeys: settled_journeys("fill_then_submit")
+        )
+
+      assert %{"status" => "unreachable", "missing" => [missing]} = only(report)
+      assert missing["detail"] =~ "no candidate step ends on the screen its act leaves"
+    end
+
+    test "an expectation-backed block is located where the step goes on" do
+      report =
+        plan(criterion(@after_fill <> "  lands_on :people\nend"),
+          journeys: settled_journeys("fill_then_submit")
+        )
+
+      assert %{
+               "status" => "reachable",
+               "candidates" => [
+                 %{"journey" => "fill_then_submit", "step" => "fill_and_submit"}
+               ]
+             } = only(report)
+    end
   end
 
   test "zero candidates is unreachable, naming the interaction no step performs" do

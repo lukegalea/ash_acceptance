@@ -10,6 +10,15 @@ First version.
   not declared `attested by:`, a retired criterion, a blank attester, a `--at` that is not
   ISO8601 and an `--out` file that does not read each refuse, and nothing is written. The file
   it reads may not name a criterion twice.
+- An observe block whose observations read the step's snapshot (`rows`, `cell`, `text`,
+  `untranslated`) is located only at a step that ends on its screen: its last interaction
+  (the act, for a block with no `after`) is the last its step performs, and its last
+  `after` interaction is the first such match. A step that went on to another interaction
+  (a search, then a click through to a record) was read as if its end-of-step snapshot were
+  the screen after the block's interaction, which gave false `out` facts (and could give
+  false `in` ones). The plan (`AshAcceptance.Plan`) and the evidence compiler share the rule
+  through `Evidence.Observe.locate/5`, so a journey whose every match goes on is no
+  candidate. Blocks of expectation-backed or judged observations are located as before.
 - `mix ash_acceptance.certify --world MODULE` passes the host's `AshAcceptance.Evidence.World`
   through to the compile (`Certify.compile/2`'s `world:` already took it; the task had no way
   to name one, so a certifying run from the task read every fixture as unknown and every

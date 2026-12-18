@@ -15,6 +15,18 @@ defmodule AshAcceptance.Evidence.Observe do
   taken once the step's last entry was done, and the step's own expectation
   results.
 
+  The snapshot is the screen the block observes only when that interaction is
+  the step's last: a step that searches and then clicks through to a record
+  page has a snapshot of the record page, not of the search's results. So a
+  block whose observations read the snapshot (`rows`, `cell`, `text`,
+  `untranslated`) reads only a step that performs no interaction after the
+  block's last one; its last `after` interaction is the first such match
+  following the others in order. Where the journey has none, the block is not
+  located there (`locate/5` is `:error`, and the plan has no candidate
+  there): a later screen is never read as the one observed. A block of
+  expectation-backed observations (`lands_on`, `record`, `request`, `served`,
+  `visible`, `acknowledged`) or `judged` ones is located as before.
+
   The act, and each `after` interaction, must have been performed in that run:
   one recorded as failed makes every observation of the block `out` (a first
   attempt that failed is evidence against the criterion); one not recorded
@@ -107,6 +119,7 @@ defmodule AshAcceptance.Evidence.Observe do
       end
 
     app = AshAcceptance.Plan.block_app(ir, block, default_app)
+    settled? = if reads_screen?(block), do: &settled?(&1, nodes), else: fn _ -> true end
 
     with at when at != nil <-
            Enum.find_index(
@@ -114,10 +127,9 @@ defmodule AshAcceptance.Evidence.Observe do
              &(&1.step == step and &1.app == ir["app"] and
                  AshAcceptance.Plan.performs?(&1.node, ir["act"]))
            ),
+         act = Enum.at(nodes, at),
          rest = nodes |> Enum.drop(at + 1) |> Enum.filter(&(&1.app == app)),
-         {:ok, afters} <- follow(block["after"] || [], rest, []) do
-      act = Enum.at(nodes, at)
-
+         {:ok, afters} <- follow(block["after"] || [], rest, [], act, settled?) do
       reads =
         case List.last(afters) do
           nil -> act.step
@@ -130,13 +142,42 @@ defmodule AshAcceptance.Evidence.Observe do
     end
   end
 
-  defp follow([], _nodes, acc), do: {:ok, Enum.reverse(acc)}
-  defp follow(_wanted, [], _acc), do: :error
+  # Observations that read the step's end-of-step snapshot, so they need the
+  # step to end on the screen the block observes.
+  @screen_types ~w(rows cell text untranslated)
 
-  defp follow([act | rest] = wanted, [n | nodes], acc) do
+  defp reads_screen?(block),
+    do: Enum.any?(block["observations"] || [], &(&1["type"] in @screen_types))
+
+  # Whether `last`, a node the block's screen follows, is the last interaction
+  # its step performs: the step's snapshot is then the screen after it.
+  defp settled?(last, nodes) do
+    kinds = Enum.map(AshAcceptance.Vocabulary.interaction_kinds(), &Atom.to_string/1)
+
+    not Enum.any?(nodes, fn n ->
+      n.step == last.step and n.index > last.index and n.node["type"] in kinds
+    end)
+  end
+
+  # The block's `after` interactions in order, each the first match after the
+  # one before; the last one the first match whose step ends on its screen
+  # (`settled?`). With no `after`, the act's own step must.
+  defp follow([], _nodes, acc, act, settled?),
+    do: if(settled?.(act), do: {:ok, Enum.reverse(acc)}, else: :error)
+
+  defp follow([last], nodes, acc, _act, settled?) do
+    case Enum.find(nodes, &(AshAcceptance.Plan.performs?(&1.node, last) and settled?.(&1))) do
+      nil -> :error
+      n -> {:ok, Enum.reverse([{n.step, n.index} | acc])}
+    end
+  end
+
+  defp follow(_wanted, [], _acc, _act, _settled?), do: :error
+
+  defp follow([act | rest] = wanted, [n | nodes], acc, from, settled?) do
     if AshAcceptance.Plan.performs?(n.node, act),
-      do: follow(rest, nodes, [{n.step, n.index} | acc]),
-      else: follow(wanted, nodes, acc)
+      do: follow(rest, nodes, [{n.step, n.index} | acc], from, settled?),
+      else: follow(wanted, nodes, acc, from, settled?)
   end
 
   # --- evaluating ------------------------------------------------------------------

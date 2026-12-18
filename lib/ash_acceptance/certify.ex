@@ -81,7 +81,9 @@ defmodule AshAcceptance.Certify do
       file that does not read refuses the compile;
     * `world`: the host's `AshAcceptance.Evidence.World`, which places a
       criterion's fixtures in the evidence (without it every fixture is
-      unknown); a module that does not implement it refuses the compile;
+      unknown); a module that is not loaded or does not declare and
+      implement the behaviour refuses the compile. The candidate's
+      `versions` name it (`"world"`, `nil` with none);
     * any other opt of `AshAcceptance.Compile.run/4` except `tree`, `judge`,
       `world` and `checks` (`prose`, `agent`,
       `record_criteria`, `agent_runs`, `evidence_records`, `now`) is passed
@@ -138,17 +140,24 @@ defmodule AshAcceptance.Certify do
   defp world(nil), do: {:ok, nil}
 
   defp world(module) when is_atom(module) do
-    if Code.ensure_loaded?(module) and function_exported?(module, :row, 2) and
-         function_exported?(module, :attribute, 4),
-       do: {:ok, module},
-       else:
-         {:error,
-          "the world #{inspect(module)} is not an AshAcceptance.Evidence.World " <>
-            "(it must be loaded and define row/2 and attribute/4)"}
+    if Code.ensure_loaded?(module) and evidence_world?(module),
+      do: {:ok, module},
+      else:
+        {:error,
+         "the world #{inspect(module)} is not an AshAcceptance.Evidence.World " <>
+           "(it must be loaded, declare the behaviour and define row/2 and attribute/4)"}
   end
 
   defp world(other),
     do: {:error, "world must be an AshAcceptance.Evidence.World module (got #{inspect(other)})"}
+
+  defp evidence_world?(module) do
+    behaviours =
+      module.module_info(:attributes) |> Keyword.get_values(:behaviour) |> List.flatten()
+
+    AshAcceptance.Evidence.World in behaviours and function_exported?(module, :row, 2) and
+      function_exported?(module, :attribute, 4)
+  end
 
   defp specs(nil), do: Specs.declared()
   defp specs(modules), do: Specs.declared(modules)

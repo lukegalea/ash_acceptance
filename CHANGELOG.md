@@ -14,7 +14,9 @@ First version.
   through to the compile (`Certify.compile/2`'s `world:` already took it; the task had no way
   to name one, so a certifying run from the task read every fixture as unknown and every
   criterion observing one was `insufficient`). A module that is not loaded or does not define
-  `row/2` and `attribute/4` refuses the compile before anything is written.
+  `row/2` and `attribute/4` and declare the behaviour refuses the compile before anything is
+  written. The candidate's `versions` name the world (`"world"`, `nil` when none was given):
+  another world can place fixtures elsewhere and give other facts over the same runs.
 - `mix ash_acceptance.certify --attestations PATH` and `Certify.compile/2`'s `attestations:`
   (a path or a map) take that file: an attested criterion whose attestation applies is
   `attested`, with the attestation recorded in the candidate; one set aside is `insufficient`

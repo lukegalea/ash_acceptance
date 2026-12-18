@@ -108,6 +108,7 @@ defmodule AshAcceptance.Evidence.Observe do
           optional(:registries) => %{(String.t() | nil) => module()},
           optional(:default_app) => String.t() | nil,
           required(:catalog) => Catalog.t() | nil,
+          optional(:catalog_locales) => %{String.t() => String.t()},
           required(:world) => module() | nil
         }
 
@@ -464,15 +465,18 @@ defmodule AshAcceptance.Evidence.Observe do
       strings = A11y.strings(Enum.join([text | Enum.map(figure_texts, & &1.text)], "\n"))
       atoms = atoms ++ Enum.map(figure_texts, & &1.id)
 
-      if s.locale == catalog.source do
-        {:in, "#{s.locale} is the catalog's source locale: its msgids are its text", atoms}
-      else
-        untranslated = Catalog.untranslated(catalog, s.locale)
+      locale = catalog_locale(env, s.locale)
 
-        case Enum.filter(strings, &MapSet.member?(untranslated, &1)) do
-          [] -> {:in, "no string shown is untranslated in #{s.locale}", atoms}
-          found -> {:out, "untranslated in #{s.locale}: #{inspect(Enum.take(found, 10))}", atoms}
-        end
+      cond do
+        locale == catalog.source ->
+          {:in, "#{s.locale} is the catalog's source locale: its msgids are its text", atoms}
+
+        not Map.has_key?(catalog.locales, locale) ->
+          {:unknown, "the catalogs have no #{locale} locale to read #{s.locale} text against",
+           atoms}
+
+        true ->
+          untranslated_in(catalog, locale, read_in(s.locale, locale), strings, atoms)
       end
     end
     |> unknown_or()
@@ -991,6 +995,22 @@ defmodule AshAcceptance.Evidence.Observe do
     end
   end
 
+  defp untranslated_in(catalog, locale, run_locale, strings, atoms) do
+    untranslated = Catalog.untranslated(catalog, locale)
+
+    case Enum.filter(strings, &MapSet.member?(untranslated, &1)) do
+      [] -> {:in, "no string shown is untranslated in #{run_locale}", atoms}
+      found -> {:out, "untranslated in #{run_locale}: #{inspect(Enum.take(found, 10))}", atoms}
+    end
+  end
+
+  # The run's locale, and the catalog locale it was read from when that differs.
+  defp read_in(locale, locale), do: locale
+  defp read_in(locale, catalog), do: "#{locale} (catalog #{catalog})"
+
+  # The catalog locale a run's locale is filed in (the spec's `gettext_locales:`).
+  defp catalog_locale(env, locale), do: Map.get(env[:catalog_locales] || %{}, locale, locale)
+
   defp need(nil, reason), do: {:unknown, reason}
   defp need(value, _reason), do: {:ok, value}
 
@@ -999,10 +1019,19 @@ defmodule AshAcceptance.Evidence.Observe do
   defp literal?(_), do: true
 
   defp expected(%{"msgid" => msgid} = msg, s, env, atoms) do
-    case env.catalog && Catalog.translate(env.catalog, s.locale, msg["domain"], msgid) do
-      {:ok, text} -> {:ok, text}
-      nil -> {:unknown, "the spec names no gettext backend to resolve #{inspect(msgid)}", atoms}
-      :unknown -> {:unknown, "#{inspect(msgid)} has no #{s.locale} translation", atoms}
+    locale = catalog_locale(env, s.locale)
+
+    case env.catalog && Catalog.translate(env.catalog, locale, msg["domain"], msgid) do
+      {:ok, text} ->
+        {:ok, text}
+
+      nil ->
+        {:unknown, "the spec names no gettext backend to resolve #{inspect(msgid)}", atoms}
+
+      :unknown ->
+        {:unknown,
+         "#{inspect(msgid)} has no #{read_in(s.locale, locale)} translation (or more than one, by context)",
+         atoms}
     end
   end
 

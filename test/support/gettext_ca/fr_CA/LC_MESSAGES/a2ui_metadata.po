@@ -1,0 +1,24 @@
+msgid ""
+msgstr ""
+"Language: fr_CA\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+
+msgid "People"
+msgstr "Personnes"
+
+msgid "Deactivate"
+msgstr "Désactiver"
+
+msgid "Inactive"
+msgstr "Inactif"
+
+msgid "From a vendor's quote"
+msgstr ""
+
+msgctxt "verb"
+msgid "Apply"
+msgstr "Appliquer"
+
+msgctxt "noun"
+msgid "Apply"
+msgstr "Application"

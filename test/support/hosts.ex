@@ -61,6 +61,12 @@ defmodule AshAcceptance.Test.Gettext do
   use Gettext.Backend, otp_app: :ash_acceptance, priv: "test/support/gettext"
 end
 
+defmodule AshAcceptance.Test.CaGettext do
+  @moduledoc false
+  # The same catalogs as `AshAcceptance.Test.Gettext`, French filed as `fr_CA`.
+  use Gettext.Backend, otp_app: :ash_acceptance, priv: "test/support/gettext_ca"
+end
+
 defmodule AshAcceptance.Test.LostGettext do
   @moduledoc false
   # A backend whose catalogs are nowhere to be found.

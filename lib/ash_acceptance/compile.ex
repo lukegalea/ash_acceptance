@@ -175,6 +175,7 @@ defmodule AshAcceptance.Compile do
           Map.new(Info.apps(entry_of.module), fn {app, r} -> {Atom.to_string(app), r} end),
         default_app: entry_of.module |> Info.default_app() |> app_name(),
         catalog: catalogs[Info.gettext(entry_of.module)],
+        catalog_locales: Info.gettext_locales(entry_of.module),
         world: opts[:world]
       }
 

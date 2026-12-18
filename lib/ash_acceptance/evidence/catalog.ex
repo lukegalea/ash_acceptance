@@ -11,16 +11,23 @@ defmodule AshAcceptance.Evidence.Catalog do
       locale has none (a missing translation is not the English text "being
       right").
     * `untranslated/2`: the msgids that, shown as they are in a locale, are
-      untranslated: every msgid the locale has no `msgstr` for, or a `msgstr`
-      that differs from it. A msgid translated as itself (a cognate such as
-      "Description") is not in it.
+      untranslated: every msgid the locale has no `msgstr` for (missing or
+      empty), or a `msgstr` that differs from it. A msgid translated as itself
+      (a cognate such as "Description") is not in it.
+
+  A msgid can be in a catalog more than once, under different contexts
+  (`msgctxt`). `translate/4` gives its translation only when every context
+  translates it the same: a msgid with two translations ("Apply" as
+  "Appliquer" and as "Application"), or one context left untranslated, is
+  `:unknown`, never a guess at the context. `untranslated/2` counts it unless
+  some context translates it as itself.
   """
 
-  @typedoc "msgid => msgstr (nil when empty), per domain, per locale."
+  @typedoc "msgid => its msgstrs, one per context (nil when empty), per domain, per locale."
   @type t :: %{
           source: String.t(),
           default_domain: String.t(),
-          locales: %{String.t() => %{String.t() => %{String.t() => String.t() | nil}}},
+          locales: %{String.t() => %{String.t() => %{String.t() => [String.t() | nil]}}},
           msgids: %{String.t() => MapSet.t(String.t())}
         }
 
@@ -41,7 +48,9 @@ defmodule AshAcceptance.Evidence.Catalog do
           put_in(
             acc,
             [Access.key(locale, %{}), Access.key(domain, %{})],
-            Map.merge(get_in(acc, [locale, domain]) || %{}, entries(file))
+            Map.merge(get_in(acc, [locale, domain]) || %{}, entries(file), fn _id, a, b ->
+              a ++ b
+            end)
           )
         end)
 
@@ -67,7 +76,7 @@ defmodule AshAcceptance.Evidence.Catalog do
       _plural ->
         []
     end)
-    |> Map.new()
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
   end
 
   @doc "The backend's default locale: the language its msgids are written in."
@@ -116,8 +125,13 @@ defmodule AshAcceptance.Evidence.Catalog do
   defp has?(catalog, domain, msgid),
     do: MapSet.member?(Map.get(catalog.msgids, domain, MapSet.new()), msgid)
 
-  defp translated(nil), do: :unknown
-  defp translated(text), do: {:ok, text}
+  # One translation for every context, else unknown.
+  defp translated(msgstrs) do
+    case Enum.uniq(msgstrs || []) do
+      [text] when is_binary(text) -> {:ok, text}
+      _missing_empty_or_several -> :unknown
+    end
+  end
 
   @doc """
   The msgids that would be untranslated text in `locale` (see the moduledoc),
@@ -130,8 +144,8 @@ defmodule AshAcceptance.Evidence.Catalog do
     for {domain, ids} <- catalog.msgids,
         msgid <- ids,
         msgid != "",
-        msgstr = get_in(catalog.locales, [locale, domain, msgid]),
-        msgstr != msgid,
+        msgstrs <- [get_in(catalog.locales, [locale, domain, msgid]) || []],
+        msgid not in msgstrs,
         into: MapSet.new(),
         do: msgid
   end

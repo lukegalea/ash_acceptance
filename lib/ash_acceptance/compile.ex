@@ -359,7 +359,7 @@ defmodule AshAcceptance.Compile do
             agent_criteria(agent, agents.runs) ++
             record_criteria(record_criteria, records.records, now)
 
-        versions = versions(judge)
+        versions = versions(judge, opts[:world])
 
         versions =
           if Enum.any?(declared, fn {_id, entry} -> entry.ir["check"] end),
@@ -606,13 +606,17 @@ defmodule AshAcceptance.Compile do
     end
   end
 
-  defp versions(judge) do
+  # `world` is the evidence world that placed the criteria's fixtures: another
+  # world (or none) can give other facts over the same runs, so a candidate
+  # names the one it was compiled with.
+  defp versions(judge, world) do
     %{
       "candidate_format" => Candidate.format(),
       "ir_format" => AshAcceptance.Ir.format(),
       "plan_format" => 1,
       "ash_acceptance" => to_string(Application.spec(:ash_acceptance, :vsn) || "dev"),
-      "judge" => judge && Judge.versions(judge)
+      "judge" => judge && Judge.versions(judge),
+      "world" => world && inspect(world)
     }
   end
 

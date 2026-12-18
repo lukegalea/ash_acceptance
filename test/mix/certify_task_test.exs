@@ -87,6 +87,56 @@ defmodule Mix.Tasks.AshAcceptanceCertifyTest do
     assert File.exists?(kept_run_dir(out, "fr"))
   end
 
+  test "--world places the criteria's fixtures, so an observation of one can be met",
+       %{root: root, runs: runs} do
+    RunDirs.write(runs, revoke("en"))
+    RunDirs.write(runs, revoke("fr"))
+    without = Path.join(root, "without-world")
+    with_world = Path.join(root, "with-world")
+
+    Mix.Task.rerun("ash_acceptance.certify", args(runs, without))
+    _ = output()
+
+    Mix.Task.rerun(
+      "ash_acceptance.certify",
+      args(runs, with_world) ++ ["--world", "AshAcceptance.Test.EvidenceWorld"]
+    )
+
+    _ = output()
+
+    verdicts = fn out ->
+      out
+      |> Path.join("candidate.json")
+      |> File.read!()
+      |> Jason.decode!()
+      |> Map.fetch!("criteria")
+      |> Map.new(&{&1["id"], &1["verdict"]})
+    end
+
+    # The criterion whose rows are of a fixture: unknown with no world to
+    # place it, met with one.
+    assert verdicts.(without)["OFF-1/AC-1"] == "insufficient"
+    assert verdicts.(with_world)["OFF-1/AC-1"] == "met"
+  end
+
+  test "--world naming a module that is no evidence world exits non-zero, and nothing is written",
+       %{runs: runs, out: out} do
+    RunDirs.write(runs, revoke("en"))
+
+    error =
+      assert_raise Mix.Error, fn ->
+        Mix.Task.rerun(
+          "ash_acceptance.certify",
+          args(runs, out) ++ ["--world", "AshAcceptance.Test.World"]
+        )
+      end
+
+    assert Exception.message(error) =~
+             "the world AshAcceptance.Test.World is not an AshAcceptance.Evidence.World"
+
+    refute File.exists?(out)
+  end
+
   test "a run of another tree is printed as excluded and not kept", %{runs: runs, out: out} do
     RunDirs.write(runs, revoke("en"))
 

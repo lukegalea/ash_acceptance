@@ -1,7 +1,7 @@
 defmodule Mix.Tasks.AshAcceptance.Certify do
   @shortdoc "Compiles a certification candidate from recorded runs, with no database"
   @moduledoc """
-  `mix ash_acceptance.certify RUNS_DIR --out DIR --commit SHA --tree-id SHA [--checks PATH] [--specs M1,M2] [--journeys J1,J2]`
+  `mix ash_acceptance.certify RUNS_DIR --out DIR --commit SHA --tree-id SHA [--world MODULE] [--checks PATH] [--attestations PATH] [--specs M1,M2] [--journeys J1,J2]`
 
   Reads every run manifest under `RUNS_DIR`, compiles the declared criteria
   against the declared journeys for the tree `--commit`/`--tree-id` name, with
@@ -13,6 +13,12 @@ defmodule Mix.Tasks.AshAcceptance.Certify do
       was used;
     * `runs/<run id>/<journey>/<locale>/` — each run the candidate used.
 
+  `--world MODULE` names the host's `AshAcceptance.Evidence.World`, which
+  places a criterion's fixtures in a run's evidence (the row a `rows of:`,
+  `cell row:` or `text row:` reads, a `fixture(key, attr)` value). Without
+  it every observation that needs a fixture's place is `unknown`, so its
+  criterion is `insufficient`, never `met`. A module that is not loaded or
+  does not implement the behaviour refuses the compile.
   `--checks PATH` names a file of recorded host-check results
   (`AshAcceptance.Checks`) that decides the criteria declared with `check:`.
   `--attestations PATH` names a file of attestations
@@ -40,6 +46,7 @@ defmodule Mix.Tasks.AshAcceptance.Certify do
     out: :string,
     commit: :string,
     tree_id: :string,
+    world: :string,
     checks: :string,
     attestations: :string,
     specs: :string,
@@ -65,7 +72,7 @@ defmodule Mix.Tasks.AshAcceptance.Certify do
   defp usage_message,
     do:
       "usage: mix ash_acceptance.certify RUNS_DIR --out DIR --commit SHA --tree-id SHA " <>
-        "[--checks PATH] [--specs M1,M2] [--journeys J1,J2]"
+        "[--world MODULE] [--checks PATH] [--attestations PATH] [--specs M1,M2] [--journeys J1,J2]"
 
   defp certify(runs_dir, opts) do
     Mix.Task.run("compile")
@@ -75,6 +82,7 @@ defmodule Mix.Tasks.AshAcceptance.Certify do
            out: opts[:out],
            commit: opts[:commit],
            tree_id: opts[:tree_id],
+           world: world(opts[:world]),
            checks: opts[:checks],
            attestations: opts[:attestations],
            specs: Mix.AshAcceptance.modules(opts[:specs]),
@@ -88,6 +96,15 @@ defmodule Mix.Tasks.AshAcceptance.Certify do
 
       {:error, message} ->
         Mix.raise("ash_acceptance.certify: " <> message)
+    end
+  end
+
+  defp world(nil), do: nil
+
+  defp world(name) do
+    case Mix.AshAcceptance.modules(name) do
+      [module] -> module
+      _ -> Mix.raise("ash_acceptance.certify: --world names one module (got #{inspect(name)})")
     end
   end
 

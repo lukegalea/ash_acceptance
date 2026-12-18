@@ -102,6 +102,36 @@ defmodule AshAcceptance.CertifyTest do
     assert File.read!(run_file(out, "fr/people.png")) == @png
   end
 
+  test "the candidate's versions name the world it was compiled with, or none",
+       %{root: root, runs: runs} do
+    RunDirs.write(runs, revoke("en"))
+
+    assert {:ok, %{candidate: with_world}} = certify(runs, Path.join(root, "with"))
+    assert with_world.versions["world"] == "AshAcceptance.Test.EvidenceWorld"
+
+    assert {:ok, %{candidate: without}} = certify(runs, Path.join(root, "without"), world: nil)
+    assert without.versions["world"] == nil
+  end
+
+  test "a world that is not loaded, not an evidence world, or not a module refuses, and nothing is written",
+       %{runs: runs, out: out} do
+    RunDirs.write(runs, revoke("en"))
+
+    assert {:error, message} = certify(runs, out, world: AshAcceptance.Test.NoSuchWorld)
+
+    assert message =~
+             "the world AshAcceptance.Test.NoSuchWorld is not an AshAcceptance.Evidence.World"
+
+    # Defines no row/2 and does not declare the behaviour.
+    assert {:error, message} = certify(runs, out, world: AshAcceptance.Test.World)
+    assert message =~ "the world AshAcceptance.Test.World is not an AshAcceptance.Evidence.World"
+
+    assert {:error, message} = certify(runs, out, world: "AshAcceptance.Test.EvidenceWorld")
+    assert message =~ "world must be an AshAcceptance.Evidence.World module"
+
+    refute File.exists?(out)
+  end
+
   test "a run of another tree is excluded with its reasons, and not kept", %{runs: runs, out: out} do
     RunDirs.write(runs, revoke("en"))
 

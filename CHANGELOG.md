@@ -3,6 +3,16 @@
 ## 0.1.0 (unreleased)
 
 First version.
+- `untranslated :none, except: ["Coverage", "Notice"]` leaves the listed msgids (matched
+  verbatim) out of what counts as untranslated, for that observation only: text a user wrote
+  that happens to equal a catalog msgid, shown as it is. `except:` must be a non-empty list of
+  distinct, non-empty strings, or the module does not compile. The exemption is visible: the
+  criterion's reasons and the packet list the exempted strings ("exempted as user-authored
+  data"), the fact's reason and `Fact.exempted` name them per step, and the candidate records
+  them (`exemptions`). A listed string that no step the observation was read on showed is a
+  stale exemption: it is named in the reasons and makes the criterion `insufficient` (the
+  verdict for a check that could not be evaluated) rather than `met`. Without `except:`
+  nothing changes: a criterion's IR, hash, facts and candidate are as before.
 - `mix ash_acceptance.certify --bands PATH` (and `Certify.compile/2`'s `bands:`, a path or an
   `AshAcceptance.Bands`) hands the judge the band table a person certified, in place of any
   configured `band_table`; before, a certifying run could only take its table from

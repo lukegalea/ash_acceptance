@@ -12,6 +12,14 @@ defmodule AshAcceptance.Verdict do
   | `unreachable` | the plan found no journey step that can evidence it; never `met` |
   | `retired` | it no longer counts |
 
+  An `untranslated` observation that lists `except:` strings is read as it
+  reads without them, and its reasons (whatever the verdict) name the strings
+  it exempted as user-authored data, verbatim. A listed string no step it was
+  evaluated on showed is a stale exemption: the observation cannot be said to
+  have been checked as written, so it is `unknown` (the criterion is
+  `insufficient`, as for any check that could not be evaluated), and the reasons
+  name it even when `not_met` dominates.
+
   The order is `not_met` over `insufficient` over `review` over `met`: a
   contradiction dominates a support, and unknown is never folded into a pass.
   A prose criterion (imported, not yet typed) is `review` whatever its
@@ -37,6 +45,7 @@ defmodule AshAcceptance.Verdict do
 
   @typedoc "What the verdict of an observed criterion is computed from."
   @type input :: %{
+          optional(:exemptions) => [map()],
           plan: map(),
           ir: map(),
           facts: [map()],
@@ -83,10 +92,20 @@ defmodule AshAcceptance.Verdict do
           ),
         else: []
 
+    {exempted, stale} = exemptions(Map.get(input, :exemptions, []))
+
     out = out ++ o1 ++ o2 ++ o3 ++ o4
-    unknown = unknown ++ plan_unknown ++ input.coverage.missing ++ u1 ++ u2
+    unknown = unknown ++ plan_unknown ++ input.coverage.missing ++ u1 ++ u2 ++ stale
     review = review ++ r2 ++ r4
 
+    result = decided(input, out, unknown, review)
+
+    # The exemptions are shown whatever the verdict; a stale one is already a reason
+    # of `insufficient`, and is added to any other verdict's.
+    Map.update!(result, "reasons", &(&1 ++ exempted ++ (stale -- &1)))
+  end
+
+  defp decided(input, out, unknown, review) do
     cond do
       out != [] ->
         %{"verdict" => "not_met", "reasons" => out}
@@ -231,6 +250,25 @@ defmodule AshAcceptance.Verdict do
       "verdict" => "review",
       "reasons" => ["a prose criterion is decided by a person until it is typed" | found]
     }
+  end
+
+  defp exemptions(exemptions) do
+    notes =
+      for %{"block" => bi, "observation" => oi} = e <- exemptions do
+        {"untranslated (#{bi}.#{oi})", e}
+      end
+
+    exempted =
+      for {what, %{"exempted" => [_ | _] = shown}} <- notes,
+          do: "#{what}: exempted as user-authored data (listed in except:): #{inspect(shown)}"
+
+    stale =
+      for {what, %{"stale" => [_ | _] = stale}} <- notes,
+          do:
+            "#{what}: stale exemption: #{inspect(stale)} is listed in except: but no step it was " <>
+              "evaluated on showed it; remove it from the spec, or find why the evidence lacks it"
+
+    {exempted, stale}
   end
 
   defp deterministic(input) do

@@ -63,7 +63,12 @@ defmodule AshAcceptance.Evidence.Observe do
     * `untranslated :none`: no string a reader hears on the step's surface (its
       accessibility text and its figures') is a msgid that would be untranslated
       in the run's locale (`AshAcceptance.Evidence.Catalog.untranslated/2`). In
-      the catalog's source locale it holds by definition.
+      the catalog's source locale it holds by definition. `except: [msgid]`
+      leaves the listed strings (matched verbatim) out of that set, for this
+      observation only: user-authored data that happens to equal a msgid. The
+      fact's reason names the listed strings the step showed, and
+      `Fact.exempted` holds them, so `AshAcceptance.Compile` can tell which
+      exemptions no step ever showed (stale ones).
     * `lands_on: surface`: the step's own `expect lands_on:` for that surface:
       passed `in`, failed `out`, not run `unknown`. With no such expectation it
       is `unknown`: a page path is not mapped to a surface here.
@@ -230,21 +235,21 @@ defmodule AshAcceptance.Evidence.Observe do
     |> Enum.map(fn {o, index} ->
       unread? = not ends_step and o["type"] in @screen_types
 
-      {partition, reason, atoms} =
+      {partition, reason, atoms, exempted} =
         case gate do
           :ok when unread? ->
             {:unknown,
              "step #{reads.name} goes on past the interaction this block observes after, " <>
-               "so its snapshot is not that screen", []}
+               "so its snapshot is not that screen", [], nil}
 
           :ok ->
-            evaluate(o, reads, env)
+            evaluate_fact(o, reads, env)
 
           {partition, reason, atoms} ->
-            {partition, reason, atoms}
+            {partition, reason, atoms, nil}
         end
 
-      fact(env, block_index, index, o, reads, partition, reason, atoms)
+      fact(env, block_index, index, o, reads, partition, reason, atoms, exempted)
     end)
   end
 
@@ -258,11 +263,19 @@ defmodule AshAcceptance.Evidence.Observe do
         ) ::
           Fact.t()
   def observation(env, block_index, index, o, reads) do
-    {partition, reason, atoms} = evaluate(o, reads, env)
-    fact(env, block_index, index, o, reads, partition, reason, atoms)
+    {partition, reason, atoms, exempted} = evaluate_fact(o, reads, env)
+    fact(env, block_index, index, o, reads, partition, reason, atoms, exempted)
   end
 
-  defp fact(env, block_index, index, o, reads, partition, reason, atoms) do
+  # `untranslated` also says which `except:` strings the step showed.
+  defp evaluate_fact(%{"type" => "untranslated"} = o, s, env), do: untranslated(o, s, env)
+
+  defp evaluate_fact(o, s, env) do
+    {partition, reason, atoms} = evaluate(o, s, env)
+    {partition, reason, atoms, nil}
+  end
+
+  defp fact(env, block_index, index, o, reads, partition, reason, atoms, exempted) do
     %Fact{
       subject:
         "#{env.criterion["id"]}##{block_index}.#{index}@#{reads.manifest.run_id}/#{reads.locale}/#{reads.attempt}/#{reads.name}",
@@ -278,7 +291,8 @@ defmodule AshAcceptance.Evidence.Observe do
       journey: reads.journey,
       step: reads.name,
       app: Map.get(reads, :app) || env[:default_app],
-      atoms: atoms |> Enum.reject(&is_nil/1) |> Enum.uniq() |> Enum.sort()
+      atoms: atoms |> Enum.reject(&is_nil/1) |> Enum.uniq() |> Enum.sort(),
+      exempted: exempted
     }
   end
 
@@ -447,36 +461,6 @@ defmodule AshAcceptance.Evidence.Observe do
                 end
               end
           end
-      end
-    end
-    |> unknown_or()
-  end
-
-  defp evaluate(%{"type" => "untranslated"}, s, env) do
-    with {:ok, catalog} <-
-           need(
-             env.catalog,
-             "the spec names no gettext backend, so untranslated text cannot be found"
-           ),
-         {:ok, text, atoms} <- screen(s) do
-      figure_texts =
-        for {"figure." <> _, a} <- s.atoms, a.text != "", do: a
-
-      strings = A11y.strings(Enum.join([text | Enum.map(figure_texts, & &1.text)], "\n"))
-      atoms = atoms ++ Enum.map(figure_texts, & &1.id)
-
-      locale = catalog_locale(env, s.locale)
-
-      cond do
-        locale == catalog.source ->
-          {:in, "#{s.locale} is the catalog's source locale: its msgids are its text", atoms}
-
-        not Map.has_key?(catalog.locales, locale) ->
-          {:unknown, "the catalogs have no #{locale} locale to read #{s.locale} text against",
-           atoms}
-
-        true ->
-          untranslated_in(catalog, locale, read_in(s.locale, locale), strings, atoms)
       end
     end
     |> unknown_or()
@@ -995,12 +979,62 @@ defmodule AshAcceptance.Evidence.Observe do
     end
   end
 
-  defp untranslated_in(catalog, locale, run_locale, strings, atoms) do
-    untranslated = Catalog.untranslated(catalog, locale)
+  defp untranslated(o, s, env) do
+    listed = o["except"] || []
 
-    case Enum.filter(strings, &MapSet.member?(untranslated, &1)) do
-      [] -> {:in, "no string shown is untranslated in #{run_locale}", atoms}
-      found -> {:out, "untranslated in #{run_locale}: #{inspect(Enum.take(found, 10))}", atoms}
+    with {:ok, catalog} <-
+           need(
+             env.catalog,
+             "the spec names no gettext backend, so untranslated text cannot be found"
+           ),
+         {:ok, text, atoms} <- screen(s) do
+      figure_texts =
+        for {"figure." <> _, a} <- s.atoms, a.text != "", do: a
+
+      strings = A11y.strings(Enum.join([text | Enum.map(figure_texts, & &1.text)], "\n"))
+      atoms = atoms ++ Enum.map(figure_texts, & &1.id)
+
+      locale = catalog_locale(env, s.locale)
+
+      cond do
+        locale == catalog.source ->
+          {:in, "#{s.locale} is the catalog's source locale: its msgids are its text", atoms, nil}
+
+        not Map.has_key?(catalog.locales, locale) ->
+          {:unknown, "the catalogs have no #{locale} locale to read #{s.locale} text against",
+           atoms, nil}
+
+        true ->
+          untranslated_in(catalog, locale, read_in(s.locale, locale), strings, atoms, listed)
+      end
+    end
+    |> case do
+      {:unknown, reason} -> {:unknown, reason, [], nil}
+      result -> result
+    end
+  end
+
+  # `listed`: the observation's `except:` strings. Those the step shows are left out of
+  # what counts, and named in the reason; with none listed, `exempted` is `nil`.
+  defp untranslated_in(catalog, locale, run_locale, strings, atoms, listed) do
+    untranslated = Catalog.untranslated(catalog, locale)
+    exempted = if listed == [], do: nil, else: Enum.filter(listed, &(&1 in strings))
+
+    note =
+      if exempted in [nil, []],
+        do: "",
+        else: " (exempted as user-authored data: #{inspect(exempted)})"
+
+    found =
+      Enum.filter(strings, &(MapSet.member?(untranslated, &1) and &1 not in (exempted || [])))
+
+    case found do
+      [] ->
+        {:in, "no string shown is untranslated in #{run_locale}#{note}", atoms, exempted}
+
+      found ->
+        {:out, "untranslated in #{run_locale}: #{inspect(Enum.take(found, 10))}#{note}", atoms,
+         exempted}
     end
   end
 

@@ -13,7 +13,10 @@ defmodule AshAcceptance.Evidence.Fact do
     * `run`, `locale`, `stack`, `journey`, `step`: where; `app`, the app the
       step it read walks, in a spec about more than one (`nil` otherwise);
     * `contradiction?`: found by the contradiction search (a run that is not a
-      candidate of the criterion), not by the plan's candidates.
+      candidate of the criterion), not by the plan's candidates;
+    * `exempted`: for an `untranslated` observation that lists `except:` strings
+      and was read against a catalog, the listed strings this step showed (and
+      so did not count as untranslated); `nil` otherwise.
 
   `unknown` is never folded into `in` or `out`: an observation over something
   absent, unmeasured or empty, over a fixture the world cannot place, or over a
@@ -41,7 +44,8 @@ defmodule AshAcceptance.Evidence.Fact do
     :step,
     :app,
     atoms: [],
-    contradiction?: false
+    contradiction?: false,
+    exempted: nil
   ]
 
   @type partition :: :in | :out | :unknown
@@ -61,13 +65,17 @@ defmodule AshAcceptance.Evidence.Fact do
           step: String.t() | nil,
           app: String.t() | nil,
           atoms: [String.t()],
-          contradiction?: boolean()
+          contradiction?: boolean(),
+          exempted: [String.t()] | nil
         }
 
-  @doc "The fact as JSON data (`app` only when it has one)."
+  @doc "The fact as JSON data (`app` only when it has one, `exempted` only when it was read)."
   @spec to_json(t()) :: map()
   def to_json(%__MODULE__{app: app} = f) when is_binary(app),
     do: f |> Map.put(:app, nil) |> to_json() |> Map.put("app", app)
+
+  def to_json(%__MODULE__{exempted: exempted} = f) when is_list(exempted),
+    do: f |> Map.put(:exempted, nil) |> to_json() |> Map.put("exempted", exempted)
 
   def to_json(%__MODULE__{} = f) do
     %{

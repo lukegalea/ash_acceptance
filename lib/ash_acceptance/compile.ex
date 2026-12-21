@@ -145,6 +145,7 @@ defmodule AshAcceptance.Compile do
           plan: map(),
           facts: [Fact.t()],
           contradiction_facts: [Fact.t()],
+          exemptions: [map()],
           coverage: %{missing: [String.t()]},
           reads: [{non_neg_integer(), Collect.Step.t()}],
           settled: [{non_neg_integer(), Collect.Step.t()}]
@@ -194,10 +195,15 @@ defmodule AshAcceptance.Compile do
          "facts" => Enum.map(f.facts, &Fact.to_json/1),
          "contradiction_facts" => Enum.map(f.contradiction_facts, &Fact.to_json/1),
          "coverage" => %{"missing" => f.coverage.missing}
-       }}
+       }
+       |> put_exemptions(f.exemptions)}
     end)
     |> AshJourneys.Ir.canonical_json()
   end
+
+  # Only when an observation lists some, so the facts of a criterion without them are unchanged.
+  defp put_exemptions(map, []), do: map
+  defp put_exemptions(map, exemptions), do: Map.put(map, "exemptions", exemptions)
 
   defp catalogs(declared) do
     declared
@@ -253,11 +259,14 @@ defmodule AshAcceptance.Compile do
     reads = for {bi, s, true, _, _} <- blocks, uniq: true, do: {bi, s}
     settled = for {bi, s, true, _, true} <- blocks, uniq: true, do: {bi, s}
     order = fn {bi, s} -> {bi, run_key(s), s.name} end
+    searched = contradiction_search(env, settled, all_steps)
 
     %{
       plan: entry,
       facts: facts,
-      contradiction_facts: contradiction_facts(env, settled, all_steps),
+      contradiction_facts:
+        for(%Fact{partition: :out} = f <- searched, do: %{f | contradiction?: true}),
+      exemptions: exemptions(ir, facts ++ searched),
       coverage: %{missing: coverage(ir, blocks)},
       reads: Enum.sort_by(reads, order),
       settled: Enum.sort_by(settled, order)
@@ -269,6 +278,7 @@ defmodule AshAcceptance.Compile do
       plan: entry,
       facts: [],
       contradiction_facts: [],
+      exemptions: [],
       coverage: %{missing: []},
       reads: [],
       settled: []
@@ -305,7 +315,7 @@ defmodule AshAcceptance.Compile do
   end
 
   # `settled`: the reads whose step ends on the block's screen.
-  defp contradiction_facts(env, settled, all_steps) do
+  defp contradiction_search(env, settled, all_steps) do
     ir = env.criterion
     read_keys = MapSet.new(settled, fn {_bi, s} -> {run_key(s), s.name} end)
 
@@ -316,11 +326,32 @@ defmodule AshAcceptance.Compile do
         s.surface in surfaces,
         wanted?(ir["locales"], s.locale),
         not MapSet.member?(read_keys, {run_key(s), s.name}),
-        %Fact{partition: :out} = f <- [Observe.observation(env, bi, oi, o, s)] do
-      %{f | contradiction?: true}
+        f <- [Observe.observation(env, bi, oi, o, s)] do
+      f
     end
     |> Enum.uniq_by(& &1.subject)
     |> Enum.sort_by(& &1.subject)
+  end
+
+  # What each `untranslated ..., except: [...]` exempted, over every step it was
+  # evaluated on against a catalog (the block's own and the contradiction search's):
+  # the listed strings some step showed, and those no step did (stale).
+  defp exemptions(ir, facts) do
+    for {block, bi} <- Enum.with_index(ir["observe"]),
+        {%{"type" => "untranslated", "except" => [_ | _] = listed}, oi} <-
+          Enum.with_index(block["observations"]),
+        read =
+          for(%Fact{block: ^bi, observation: ^oi, exempted: e} when is_list(e) <- facts, do: e),
+        read != [] do
+      shown = read |> Enum.concat() |> MapSet.new()
+
+      %{
+        "block" => bi,
+        "observation" => oi,
+        "exempted" => Enum.filter(listed, &MapSet.member?(shown, &1)),
+        "stale" => Enum.reject(listed, &MapSet.member?(shown, &1))
+      }
+    end
   end
 
   # --- the compile ---------------------------------------------------------------
@@ -681,6 +712,8 @@ defmodule AshAcceptance.Compile do
       "contradictions" => []
     }
 
+    base = put_exemptions(base, f.exemptions)
+
     case f.plan["status"] do
       "retired" ->
         {:ok,
@@ -715,6 +748,7 @@ defmodule AshAcceptance.Compile do
               ir: ir,
               facts: base["facts"],
               contradiction_facts: base["contradiction_facts"],
+              exemptions: base["exemptions"] || [],
               judged: judged,
               contradictions: contradictions,
               coverage: f.coverage

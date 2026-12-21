@@ -113,11 +113,25 @@ defmodule AshAcceptance.Dsl do
                   :untranslated,
                   """
                   The screen's text holds no string the backend has no translation of in
-                  the run's locale.
+                  the run's locale. `except:` names msgids the screen shows verbatim because
+                  they are user-authored data, not interface text.
                   """,
-                  "untranslated :none",
+                  [
+                    "untranslated :none",
+                    ~S|untranslated :none, except: ["Coverage", "Notice"]|
+                  ],
                   [:expect],
-                  expect: [type: {:in, [:none]}, required: true, doc: "`:none`."]
+                  expect: [type: {:in, [:none]}, required: true, doc: "`:none`."],
+                  except: [
+                    type: :any,
+                    doc: """
+                    A list of distinct, non-empty msgid strings, matched verbatim, that are not
+                    counted as untranslated in this observation only: text a user wrote that
+                    happens to equal a catalog msgid. The packet lists them as exempted; one the
+                    run never showed is a stale exemption and leaves the criterion
+                    `insufficient`.
+                    """
+                  ]
                 )
 
   @lands_on observation(

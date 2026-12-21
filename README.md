@@ -90,7 +90,8 @@ end
 
 Observations: `rows` (a table's rows, of a fixture, how many), `cell` (a fixture's
 cell `equals`, `includes` or `matches`), `text` (a row's or the screen's text
-`includes`, `includes_all`, `excludes`), `untranslated :none`, `lands_on`,
+`includes`, `includes_all`, `excludes`), `untranslated :none` (`except: [msgid]` leaves
+out user-authored data shown verbatim; see below), `lands_on`,
 `record` (a fixture's attributes), `request` (the browser sent a request; optional
 `within:` bounds its captured duration), `served` (the backend handled the request;
 optional `within:` bounds the recorded server-span duration), `acknowledged`
@@ -98,6 +99,18 @@ optional `within:` bounds the recorded server-span duration), `acknowledged`
 (a bound record became visible to the step's app within a bound), all deterministic;
 and `judged`, a question answered over recorded evidence with a written reason.
 Missing timing is `unknown`; a request over its bound is `out`.
+
+`untranslated :none` counts every string a locale's step shows that is a catalog
+msgid without a translation there. A page that shows text a user wrote (a clause
+label "Coverage" that is also the msgid of "Couverture") would fail it, so
+`untranslated :none, except: ["Coverage", "Notice"]` leaves those exact strings
+(verbatim, case and accents counting) out of that one observation. `except:` must
+be a non-empty list of distinct, non-empty strings, or the module does not compile.
+The exemption is never silent: the criterion's reasons, the packet and the fact's
+reason list what was exempted ("exempted as user-authored data: ..."), and a
+listed string that no step the observation was read on showed is a stale
+exemption, named in the reasons and leaving the criterion `insufficient` (the same
+verdict as any check that could not be evaluated), never `met`.
 Inside `observe`, `t(msgid)` names a gettext msgid and `fixture(key, attribute)`
 an attribute of a named fixture.
 

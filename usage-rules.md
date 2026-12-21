@@ -24,6 +24,13 @@
 - Prefer deterministic observations (`rows`, `cell`, `text`, `untranslated`,
   `lands_on`, `record`). Use `judged` only for what is genuinely visual or
   semantic, always with a `question`. A judged answer is never a pass on its own.
+- `untranslated :none, except: ["Coverage", "Notice"]` is only for text a user
+  wrote that happens to equal a catalog msgid, never for interface text that is
+  really untranslated: fix the catalog instead. List the exact strings, one
+  observation at a time. The packet shows them as exempted, and a string the run
+  never showed is a stale exemption that makes the criterion `insufficient`:
+  remove it. Adding or changing `except:` changes the criterion's hash, so bump
+  `version`.
 - Use `check suite: :unit | :integration | :static | :script | :manual | :ci` for
   evidence from a host verification job rather than a journey. Set `test:` to an
   exact `file::test name` when applicable. Missing or skipped results are

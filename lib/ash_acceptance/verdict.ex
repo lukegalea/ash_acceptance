@@ -14,11 +14,14 @@ defmodule AshAcceptance.Verdict do
 
   An `untranslated` observation that lists `except:` strings is read as it
   reads without them, and its reasons (whatever the verdict) name the strings
-  it exempted as user-authored data, verbatim. A listed string no step it was
-  evaluated on showed is a stale exemption: the observation cannot be said to
-  have been checked as written, so it is `unknown` (the criterion is
-  `insufficient`, as for any check that could not be evaluated), and the reasons
-  name it even when `not_met` dominates.
+  it exempted, verbatim. The match is by text, so an interface string with the
+  same wording as a listed string, on any screen the observation read, is
+  exempted too. A listed string that exempted no untranslated string on any
+  step it was evaluated on (never shown, not a msgid, already translated) is a
+  stale exemption: the observation cannot be said to have been checked as
+  written, so it is `unknown` (the criterion is `insufficient`, as for any
+  check that could not be evaluated), and the reasons name it even when
+  `not_met` dominates.
 
   The order is `not_met` over `insufficient` over `review` over `met`: a
   contradiction dominates a support, and unknown is never folded into a pass.
@@ -260,13 +263,16 @@ defmodule AshAcceptance.Verdict do
 
     exempted =
       for {what, %{"exempted" => [_ | _] = shown}} <- notes,
-          do: "#{what}: exempted as user-authored data (listed in except:): #{inspect(shown)}"
+          do:
+            "#{what}: exempted by the spec's except: list; matches by text, so any interface " <>
+              "string with the same text on the screens read is exempted too: #{inspect(shown)}"
 
     stale =
       for {what, %{"stale" => [_ | _] = stale}} <- notes,
           do:
-            "#{what}: stale exemption: #{inspect(stale)} is listed in except: but no step it was " <>
-              "evaluated on showed it; remove it from the spec, or find why the evidence lacks it"
+            "#{what}: stale exemption: #{inspect(stale)} is listed in except: but exempted no " <>
+              "untranslated string on any step it was evaluated on (never shown, not a msgid, or " <>
+              "already translated); remove it from the spec, or find why the evidence lacks it"
 
     {exempted, stale}
   end

@@ -10,7 +10,8 @@ defmodule AshAcceptance.Dsl.Observation do
       screen, `includes`, `includes_all` or `excludes` values;
     * `:untranslated`: the screen's text has no untranslated string (`:none`);
       `except` lists msgids shown verbatim as user-authored data, which are not
-      counted;
+      counted (matched by text, so interface text with the same wording is exempt
+      too);
     * `:lands_on`: the surface the persona ends up on;
     * `:record`: a fixture's record has attributes;
     * `:request`: the step sent a request (`request`: a GraphQL operation or an

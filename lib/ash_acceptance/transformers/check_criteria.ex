@@ -19,7 +19,9 @@ defmodule AshAcceptance.Transformers.CheckCriteria do
       `text` with none of `includes`, `includes_all`, `excludes`; a `request` or
       `served` whose request is not a GraphQL operation (a name and `:query`,
       `:mutation` or `:subscription`) or an HTTP method and a route starting with
-      `/`; two `judged` with one name; `across stacks: []`.
+      `/`; two `judged` with one name; `across stacks: []`;
+    * an `untranslated` observation whose `except:` is not a non-empty list of
+      non-empty strings, or lists a string twice.
 
   It also settles each criterion's and block's app: a criterion naming the
   spec's default app names none, and a block naming its criterion's app names

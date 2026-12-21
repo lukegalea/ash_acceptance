@@ -335,7 +335,8 @@ defmodule AshAcceptance.Compile do
 
   # What each `untranslated ..., except: [...]` exempted, over every step it was
   # evaluated on against a catalog (the block's own and the contradiction search's):
-  # the listed strings some step showed, and those no step did (stale).
+  # the listed strings that exempted an untranslated string on some step, and those that
+  # exempted nothing on any step (stale).
   defp exemptions(ir, facts) do
     for {block, bi} <- Enum.with_index(ir["observe"]),
         {%{"type" => "untranslated", "except" => [_ | _] = listed}, oi} <-

@@ -6,13 +6,16 @@ First version.
 - `untranslated :none, except: ["Coverage", "Notice"]` leaves the listed msgids (matched
   verbatim) out of what counts as untranslated, for that observation only: text a user wrote
   that happens to equal a catalog msgid, shown as it is. `except:` must be a non-empty list of
-  distinct, non-empty strings, or the module does not compile. The exemption is visible: the
-  criterion's reasons and the packet list the exempted strings ("exempted as user-authored
-  data"), the fact's reason and `Fact.exempted` name them per step, and the candidate records
-  them (`exemptions`). A listed string that no step the observation was read on showed is a
-  stale exemption: it is named in the reasons and makes the criterion `insufficient` (the
-  verdict for a check that could not be evaluated) rather than `met`. Without `except:`
-  nothing changes: a criterion's IR, hash, facts and candidate are as before.
+  distinct, non-empty strings, or the module does not compile. Matching is by text, so every
+  occurrence of a listed string on the screens the observation reads is exempt, interface text
+  with the same wording included: the check cannot tell them apart. The exemption is visible:
+  the criterion's reasons and the packet list the exempted strings ("exempted by the spec's
+  except: list; matches by text, ..."), the fact's reason and `Fact.exempted` name them per
+  step, and the candidate records them (`exemptions`). A listed string that exempted no
+  untranslated string on any step the observation was read on (never shown, not a msgid, or
+  already translated) is a stale exemption: it is named in the reasons and makes the criterion
+  `insufficient` (the verdict for a check that could not be evaluated) rather than `met`.
+  Without `except:` nothing changes: a criterion's IR, hash, facts and candidate are as before.
 - `mix ash_acceptance.certify --bands PATH` (and `Certify.compile/2`'s `bands:`, a path or an
   `AshAcceptance.Bands`) hands the judge the band table a person certified, in place of any
   configured `band_table`; before, a certifying run could only take its table from

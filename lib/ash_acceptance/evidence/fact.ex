@@ -15,8 +15,9 @@ defmodule AshAcceptance.Evidence.Fact do
     * `contradiction?`: found by the contradiction search (a run that is not a
       candidate of the criterion), not by the plan's candidates;
     * `exempted`: for an `untranslated` observation that lists `except:` strings
-      and was read against a catalog, the listed strings this step showed (and
-      so did not count as untranslated); `nil` otherwise.
+      and was read against a catalog, the listed strings this step showed that
+      would otherwise have counted as untranslated (matched by text, so interface
+      text with the same wording is exempted too); `nil` otherwise.
 
   `unknown` is never folded into `in` or `out`: an observation over something
   absent, unmeasured or empty, over a fixture the world cannot place, or over a

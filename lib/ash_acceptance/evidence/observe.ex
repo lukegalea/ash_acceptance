@@ -66,9 +66,13 @@ defmodule AshAcceptance.Evidence.Observe do
       the catalog's source locale it holds by definition. `except: [msgid]`
       leaves the listed strings (matched verbatim) out of that set, for this
       observation only: user-authored data that happens to equal a msgid. The
-      fact's reason names the listed strings the step showed, and
-      `Fact.exempted` holds them, so `AshAcceptance.Compile` can tell which
-      exemptions no step ever showed (stale ones).
+      match is by text: every occurrence of a listed string on the screen is
+      exempt, interface text with the same wording included, because the
+      strings are deduplicated and cannot be told apart. The fact's reason
+      names the listed strings the step showed that would otherwise have
+      counted (they are in the untranslated set), and `Fact.exempted` holds
+      them, so `AshAcceptance.Compile` can tell which exemptions never
+      exempted anything on any step (stale ones).
     * `lands_on: surface`: the step's own `expect lands_on:` for that surface:
       passed `in`, failed `out`, not run `unknown`. With no such expectation it
       is `unknown`: a page path is not mapped to a surface here.
@@ -1014,16 +1018,24 @@ defmodule AshAcceptance.Evidence.Observe do
     end
   end
 
-  # `listed`: the observation's `except:` strings. Those the step shows are left out of
-  # what counts, and named in the reason; with none listed, `exempted` is `nil`.
+  # `listed`: the observation's `except:` strings. Those the step shows that would
+  # otherwise count (are untranslated in the locale) are left out of what counts, and
+  # named in the reason; with none listed, `exempted` is `nil`. Matching is by text, so
+  # an interface string with the same wording is exempted too.
   defp untranslated_in(catalog, locale, run_locale, strings, atoms, listed) do
     untranslated = Catalog.untranslated(catalog, locale)
-    exempted = if listed == [], do: nil, else: Enum.filter(listed, &(&1 in strings))
+
+    exempted =
+      if listed == [],
+        do: nil,
+        else: Enum.filter(listed, &(&1 in strings and MapSet.member?(untranslated, &1)))
 
     note =
       if exempted in [nil, []],
         do: "",
-        else: " (exempted as user-authored data: #{inspect(exempted)})"
+        else:
+          " (exempted by the spec's except: list, matched by text, so interface text with the " <>
+            "same wording is exempted too: #{inspect(exempted)})"
 
     found =
       Enum.filter(strings, &(MapSet.member?(untranslated, &1) and &1 not in (exempted || [])))

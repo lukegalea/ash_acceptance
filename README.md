@@ -106,11 +106,16 @@ label "Coverage" that is also the msgid of "Couverture") would fail it, so
 `untranslated :none, except: ["Coverage", "Notice"]` leaves those exact strings
 (verbatim, case and accents counting) out of that one observation. `except:` must
 be a non-empty list of distinct, non-empty strings, or the module does not compile.
-The exemption is never silent: the criterion's reasons, the packet and the fact's
-reason list what was exempted ("exempted as user-authored data: ..."), and a
-listed string that no step the observation was read on showed is a stale
-exemption, named in the reasons and leaving the criterion `insufficient` (the same
-verdict as any check that could not be evaluated), never `met`.
+Matching is by text: every occurrence of a listed string on the screen (and on the
+surface's other steps the contradiction search reads) is exempt, interface text with
+the same wording included, because the check cannot tell them apart. The exemption
+is never silent: the criterion's reasons, the packet and the fact's reason list what
+was exempted ("exempted by the spec's except: list; matches by text, ..."), and a
+listed string that exempted no untranslated string on any step the observation was
+read on (never shown, not a msgid, or already translated) is a stale exemption,
+named in the reasons and leaving the criterion `insufficient` (the same verdict as
+any check that could not be evaluated), never `met`.
+
 Inside `observe`, `t(msgid)` names a gettext msgid and `fixture(key, attribute)`
 an attribute of a named fixture.
 

@@ -114,7 +114,9 @@ defmodule AshAcceptance.Dsl do
                   """
                   The screen's text holds no string the backend has no translation of in
                   the run's locale. `except:` names msgids the screen shows verbatim because
-                  they are user-authored data, not interface text.
+                  they are user-authored data, not interface text. It matches by text: every
+                  occurrence of a listed string is exempt, interface text with the same
+                  wording included.
                   """,
                   [
                     "untranslated :none",
@@ -127,8 +129,12 @@ defmodule AshAcceptance.Dsl do
                     doc: """
                     A list of distinct, non-empty msgid strings, matched verbatim, that are not
                     counted as untranslated in this observation only: text a user wrote that
-                    happens to equal a catalog msgid. The packet lists them as exempted; one the
-                    run never showed is a stale exemption and leaves the criterion
+                    happens to equal a catalog msgid. The check cannot tell user data from
+                    interface text: every occurrence of a listed string on the screen (and on the
+                    surface's other steps the contradiction search reads) is exempt, interface
+                    text with the same wording included. The packet lists what was exempted; a
+                    listed string that exempted nothing on any step (never shown, not an
+                    untranslated msgid) is a stale exemption and leaves the criterion
                     `insufficient`.
                     """
                   ]

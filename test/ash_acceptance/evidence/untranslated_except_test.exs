@@ -16,15 +16,19 @@ defmodule AshAcceptance.Evidence.UntranslatedExceptTest do
   @gettext ~s|AshAcceptance.Test.CaGettext,\n    gettext_locales: [fr: "fr_CA"]|
 
   # French, so a msgid shown as it is ("Inactive", "People") is untranslated text.
+  # One `observe` block, or a list of observations, each in a block of its own.
   defp body(untranslated) do
+    blocks =
+      untranslated
+      |> List.wrap()
+      |> Enum.map_join("\n", fn observation -> "observe do\n  #{observation}\nend" end)
+
     """
     deterministic true
     as :tenant_admin
     act open: :people
     locale :fr
-    observe do
-      #{untranslated}
-    end
+    #{blocks}
     """
   end
 
@@ -35,14 +39,16 @@ defmodule AshAcceptance.Evidence.UntranslatedExceptTest do
     declared
   end
 
-  # The French people page, plus `shown` as it is: a user's own words.
+  # The French people page, plus `shown` as it is: a user's own words (a string), or a
+  # snapshot line of its own (`{:line, ~s|- button "Inactive"|}`), interface text.
   defp runs(shown) do
-    [
-      revoke("fr",
-        find_a11y:
-          a11y(~s|#{people_text("fr")}\n#{Enum.map_join(shown, "\n", &~s|- text: "#{&1}"|)}|)
-      )
-    ]
+    lines =
+      Enum.map_join(shown, "\n", fn
+        {:line, line} -> line
+        text -> ~s|- text: "#{text}"|
+      end)
+
+    [revoke("fr", find_a11y: a11y("#{people_text("fr")}\n#{lines}"))]
   end
 
   defp facts(untranslated, shown) do
@@ -81,7 +87,7 @@ defmodule AshAcceptance.Evidence.UntranslatedExceptTest do
     f = untranslated_fact(facts(~s|untranslated :none, except: ["Inactive"]|, ["Inactive"]))
 
     assert f.partition == :in
-    assert f.reason =~ ~s|exempted as user-authored data: ["Inactive"]|
+    assert f.reason =~ ~s|same wording is exempted too: ["Inactive"]|
     assert f.exempted == ["Inactive"]
   end
 
@@ -93,7 +99,54 @@ defmodule AshAcceptance.Evidence.UntranslatedExceptTest do
 
     assert f.partition == :out
     assert f.reason =~ ~s|untranslated in fr (catalog fr_CA): ["Deactivate"]|
-    assert f.reason =~ ~s|exempted as user-authored data: ["Inactive"]|
+    assert f.reason =~ ~s|same wording is exempted too: ["Inactive"]|
+  end
+
+  test "a listed string is exempt wherever it is shown: interface text with the same wording too" do
+    # "Inactive" is data in a row's text and the label of a button: one string to the check.
+    shown = ["Inactive", {:line, ~s|- button "Inactive"|}]
+    only_chrome = [{:line, ~s|- button "Inactive"|}]
+
+    for shown <- [shown, only_chrome] do
+      f = untranslated_fact(facts(~s|untranslated :none, except: ["Inactive"]|, shown))
+
+      assert f.partition == :in
+      assert f.exempted == ["Inactive"]
+      assert f.reason =~ "matched by text, so interface text with the same wording"
+    end
+
+    {_declared, _candidate, c} =
+      verdict(~s|untranslated :none, except: ["Inactive"]|, only_chrome)
+
+    assert c["verdict"] == "met"
+
+    assert Enum.any?(
+             c["reasons"],
+             &(&1 =~ "matches by text, so any interface string with the same text" and
+                 &1 =~ ~s|["Inactive"]|)
+           )
+  end
+
+  test "a listed string that is shown but is not an untranslated msgid exempts nothing: stale" do
+    # "Quarterly notes" is no msgid, so listing it hides nothing; "Inactive" does.
+    f =
+      facts(
+        ~s|untranslated :none, except: ["Inactive", "Quarterly notes"]|,
+        ["Inactive", "Quarterly notes"]
+      )
+
+    assert untranslated_fact(f).exempted == ["Inactive"]
+    assert %{exemptions: [%{"exempted" => ["Inactive"], "stale" => ["Quarterly notes"]}]} = f
+
+    {_declared, _candidate, c} =
+      verdict(~s|untranslated :none, except: ["Quarterly notes"]|, ["Quarterly notes"])
+
+    assert c["verdict"] == "insufficient"
+
+    assert Enum.any?(
+             c["reasons"],
+             &(&1 =~ "stale exemption" and &1 =~ ~s|["Quarterly notes"]|)
+           )
   end
 
   test "the exemption applies to its observation only" do
@@ -110,6 +163,24 @@ defmodule AshAcceptance.Evidence.UntranslatedExceptTest do
     assert Enum.find(f.facts, &(&1.type == "text")).exempted == nil
   end
 
+  test "an exemption does not reach another untranslated observation of the criterion" do
+    # Two observations over one untranslated string; only the first lists it.
+    {_declared, _candidate, c} =
+      verdict([~s|untranslated :none, except: ["Inactive"]|, "untranslated :none"], ["Inactive"])
+
+    assert [exempt, plain] =
+             c["facts"]
+             |> Enum.filter(&(&1["type"] == "untranslated" and &1["block"] in [0, 1]))
+             |> Enum.sort_by(& &1["block"])
+
+    assert exempt["partition"] == "in"
+    assert exempt["exempted"] == ["Inactive"]
+    assert plain["partition"] == "out"
+    assert plain["reason"] =~ ~s|untranslated in fr (catalog fr_CA): ["Inactive"]|
+    refute Map.has_key?(plain, "exempted")
+    assert c["verdict"] == "not_met"
+  end
+
   describe "the criterion's verdict" do
     test "met, with the exemption in its reasons" do
       {_declared, _candidate, c} =
@@ -119,14 +190,14 @@ defmodule AshAcceptance.Evidence.UntranslatedExceptTest do
 
       assert Enum.any?(
                c["reasons"],
-               &(&1 =~ ~s|untranslated (0.0): exempted as user-authored data| and
+               &(&1 =~ ~s|untranslated (0.0): exempted by the spec| and
                    &1 =~ ~s|["Inactive"]|)
              )
 
       assert [%{"exempted" => ["Inactive"], "stale" => []}] = c["exemptions"]
     end
 
-    test "a listed string no step showed is a stale exemption: insufficient, never met" do
+    test "a listed string that exempted nothing is stale: insufficient, never met" do
       {_declared, _candidate, c} =
         verdict(~s|untranslated :none, except: ["Ghost", "Inactive"]|, ["Inactive"])
 
@@ -139,7 +210,7 @@ defmodule AshAcceptance.Evidence.UntranslatedExceptTest do
 
       assert Enum.any?(
                c["reasons"],
-               &(&1 =~ ~s|exempted as user-authored data| and &1 =~ "Inactive")
+               &(&1 =~ "exempted by the spec" and &1 =~ "Inactive")
              )
     end
 
@@ -168,7 +239,7 @@ defmodule AshAcceptance.Evidence.UntranslatedExceptTest do
       assert {:ok, packet} =
                Packet.build(candidate, declared, journeys(), runs(["Inactive"]), [])
 
-      assert packet.html =~ "exempted as user-authored data"
+      assert packet.html =~ "matches by text, so any interface string"
       assert packet.html =~ "[&quot;Inactive&quot;]"
       assert packet.html =~ "stale exemption"
       assert packet.html =~ "[&quot;Ghost&quot;]"

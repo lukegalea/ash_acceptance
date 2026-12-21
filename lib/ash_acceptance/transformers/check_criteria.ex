@@ -19,7 +19,9 @@ defmodule AshAcceptance.Transformers.CheckCriteria do
       `text` with none of `includes`, `includes_all`, `excludes`; a `request` or
       `served` whose request is not a GraphQL operation (a name and `:query`,
       `:mutation` or `:subscription`) or an HTTP method and a route starting with
-      `/`; two `judged` with one name; `across stacks: []`.
+      `/`; two `judged` with one name; `across stacks: []`;
+    * an `untranslated` observation whose `except:` is not a non-empty list of
+      non-empty strings, or lists a string twice.
 
   It also settles each criterion's and block's app: a criterion naming the
   spec's default app names none, and a block naming its criterion's app names
@@ -265,6 +267,26 @@ defmodule AshAcceptance.Transformers.CheckCriteria do
        do: []
 
   defp shape(%Observation{kind: :acknowledged}), do: ["needs a positive within: threshold"]
+
+  defp shape(%Observation{kind: :untranslated, except: nil}), do: []
+
+  defp shape(%Observation{kind: :untranslated, except: except}) do
+    cond do
+      not (is_list(except) and except != [] and
+               Enum.all?(except, &(is_binary(&1) and String.trim(&1) != ""))) ->
+        [
+          "except: must be a non-empty list of non-empty msgid strings, " <>
+            ~s|as in `except: ["Coverage", "Notice"]` (got #{inspect(except)})|
+        ]
+
+      length(Enum.uniq(except)) != length(except) ->
+        ["except: lists a msgid twice (#{inspect(except -- Enum.uniq(except))})"]
+
+      true ->
+        []
+    end
+  end
+
   defp shape(_observation), do: []
 
   # Every fixture an observation names: in `of`, `row`, a record, a text row, or a

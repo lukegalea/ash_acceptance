@@ -62,7 +62,8 @@ defmodule AshAcceptance.Ir do
   An observation is `%{"type" => kind}` plus the options it was given, each as JSON
   data. A `t(msgid)` value is `%{"msgid" => msgid, "domain" => domain}`, and a
   `fixture(key, attribute)` value is `%{"fixture" => key, "attribute" => …,
-  "opts" => %{…}}`. `locales` are the criterion's own, else its item's, sorted;
+  "opts" => %{…}}`. An `untranslated` observation's `"except"` is its sorted list of
+  exempted msgid strings. `locales` are the criterion's own, else its item's, sorted;
   an empty list means any locale.
   """
 
@@ -180,6 +181,8 @@ defmodule AshAcceptance.Ir do
     |> Enum.reject(&is_nil(Map.get(o, &1)))
     |> Map.new(fn
       :request -> {"request", request(o.request)}
+      # A set of strings: the order they are written in does not change what is exempt.
+      :except -> {"except", Enum.sort(o.except)}
       field -> {Atom.to_string(field), value(Map.get(o, field))}
     end)
     |> Map.put("type", Atom.to_string(kind))

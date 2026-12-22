@@ -28,6 +28,9 @@ defmodule AshAcceptance.AgentRun.Observe do
   | `probe` | the probe exited `exit` (default 0), its output including `output_includes` | `check`, `exit`, `output_includes`, `attested` |
   | `locator` | its answer includes every `expected` text, or matches `matches` | `expected` or `matches` |
   | `footprint` | every changed path is under `within`, none under `never`, at most `max_files` | `within`, `never`, `max_files` |
+  | `state_unchanged` | every record `keys` selects (every record, without `keys`) is the same after the step as before it | `keys` |
+  | `state_count_delta` | the records `keys` selects number exactly `delta` more after the step than before it (negative: fewer) | `keys`, `delta` |
+  | `state_transition` | the record `key` had `attribute` equal to `from` before the step, and to `to` after it | `key`, `attribute`, `from`, `to` |
 
   A tool is named by `target` (a governed action's target) or by the name the
   model called it; either matches. `compile`, `test` and `probe` read the run's
@@ -52,6 +55,32 @@ defmodule AshAcceptance.AgentRun.Observe do
 
   Path patterns are globs: `*` within a segment, `**` across segments.
 
+  ## State around a step
+
+  The `state_*` kinds compare the two snapshots the host recorded on the run
+  (`AshAcceptance.AgentRun`'s `state`), read before and after the run's one
+  step. A snapshot maps each record's key to its attributes. The key is the
+  record's source key, as the host names it: a criterion selects records by
+  those keys, never by a resource or a type. `keys` is a list of selectors, each
+  a key, or a prefix when it ends in `*` (`"*"` alone selects every record).
+  Records and values are compared as canonical JSON.
+
+  Each is `unknown`, never `in` or `out`, when a snapshot was not recorded or
+  cannot be read (it is not a map of records), and when what it would compare is
+  not there to compare:
+
+    * `state_unchanged` over a selection that holds no record in either
+      snapshot;
+    * `state_count_delta` of `0` over a selection that holds no record in
+      either snapshot (a count of none is not told apart from a key that
+      selects nothing);
+    * `state_transition` over a key in neither snapshot, or a record that does
+      not hold `attribute` on one side or both (its value there was not
+      recorded).
+
+  A record in one snapshot only was created or removed by the step: a change,
+  and not a transition.
+
   `args` values are compared as given, or with a matcher: `%{"$contains" => text}`
   (case-insensitive), `%{"$starts_with" => text}`, `%{"$in" => [...]}`,
   `%{"$present" => true}`, and `%{"$or" => [args, ...]}` over a whole set.
@@ -69,11 +98,13 @@ defmodule AshAcceptance.AgentRun.Observe do
   @vocabulary ~w(tool_called tool_not_called args_match prohibited_effect approval_requested
                  max_steps within_budget schema_valid output_matches facts cites surface
                  proposal calls_accepted process_transition
-                 compile test probe locator footprint)
+                 compile test probe locator footprint
+                 state_unchanged state_count_delta state_transition)
 
   @code ~w(compile test probe locator footprint)
   @needs_target ~w(tool_not_called args_match prohibited_effect approval_requested)
   @cite ~r/\[\[\s*([^\[\]]+?)\s*\]\]/u
+  @state_atoms ["state.before", "state.after"]
 
   @doc "The closed vocabulary."
   @spec vocabulary() :: [String.t()]
@@ -145,7 +176,43 @@ defmodule AshAcceptance.AgentRun.Observe do
       do: "footprint needs within, never or max_files"
   end
 
+  defp missing("state_unchanged", o),
+    do:
+      not (is_nil(o["keys"]) or selectors?(o["keys"])) &&
+        "state_unchanged's keys must be key selectors"
+
+  defp missing("state_count_delta", o) do
+    [
+      not selectors?(o["keys"]) && "state_count_delta needs keys (key selectors)",
+      not is_integer(o["delta"]) && "state_count_delta needs an integer delta"
+    ]
+    |> Enum.filter(&is_binary/1)
+    |> Enum.join("; ")
+    |> blank_to_nil()
+  end
+
+  defp missing("state_transition", o) do
+    [
+      not (is_binary(o["key"]) and o["key"] != "") && "state_transition needs a key",
+      not (is_binary(o["attribute"]) and o["attribute"] != "") &&
+        "state_transition needs an attribute",
+      not (Map.has_key?(o, "from") and Map.has_key?(o, "to")) &&
+        "state_transition needs from and to",
+      (Map.has_key?(o, "from") and Map.has_key?(o, "to") and same?(o["from"], o["to"])) &&
+        "state_transition's from and to must differ (state_unchanged says a record kept its value)"
+    ]
+    |> Enum.filter(&is_binary/1)
+    |> Enum.join("; ")
+    |> blank_to_nil()
+  end
+
   defp missing(_type, _o), do: nil
+
+  defp selectors?(keys),
+    do: is_list(keys) and keys != [] and Enum.all?(keys, &(is_binary(&1) and &1 != ""))
+
+  defp blank_to_nil(""), do: nil
+  defp blank_to_nil(text), do: text
 
   defp regex_problem(pattern) do
     case Regex.compile(pattern) do
@@ -460,6 +527,14 @@ defmodule AshAcceptance.AgentRun.Observe do
     end
   end
 
+  # The state kinds (below, "state around a step").
+  defp measure("state_" <> _ = type, o, run) do
+    case snapshots(run) do
+      {:ok, before, after_step} -> state(type, o, before, after_step)
+      {:unknown, reason} -> {:unknown, reason, state_keys(run)}
+    end
+  end
+
   defp check("compile", o, c) do
     warnings = get_in(c, ["counts", "warnings"])
     max = o["max_warnings"] || 0
@@ -521,6 +596,171 @@ defmodule AshAcceptance.AgentRun.Observe do
         {:in, "probe #{c["id"]} exited #{want}", key}
     end
   end
+
+  # --- state around a step -----------------------------------------------------------
+
+  defp state("state_unchanged", o, before, after_step) do
+    {scope, selected} = selected(o["keys"], before, after_step)
+
+    case Enum.reject(selected, &same?(before[&1], after_step[&1])) do
+      _changed when selected == [] ->
+        {:unknown, "no record of #{scope} is in either snapshot: nothing to compare",
+         @state_atoms}
+
+      [] ->
+        {:in, "#{length(selected)} records of #{scope} are unchanged", @state_atoms}
+
+      changed ->
+        {:out,
+         "the step changed #{length(changed)} of #{length(selected)} records of #{scope}: " <>
+           Enum.map_join(Enum.take(changed, 5), ", ", &change(&1, before, after_step)) <>
+           if(length(changed) > 5, do: ", ...", else: ""), @state_atoms}
+    end
+  end
+
+  defp state("state_count_delta", %{"keys" => keys, "delta" => delta}, before, after_step) do
+    was = count(keys, before)
+    now = count(keys, after_step)
+    scope = Enum.join(keys, ", ")
+
+    detail =
+      "#{scope}: #{was} before the step, #{now} after it (#{signed(now - was)}), expected #{signed(delta)}"
+
+    cond do
+      was == 0 and now == 0 and delta == 0 ->
+        {:unknown,
+         "no record of #{scope} is in either snapshot: a count of none is not told " <>
+           "apart from keys that select nothing", @state_atoms}
+
+      now - was == delta ->
+        {:in, detail, @state_atoms}
+
+      true ->
+        {:out, detail, @state_atoms}
+    end
+  end
+
+  defp state("state_transition", %{"key" => key, "attribute" => attr} = o, before, after_step) do
+    from = AgentRun.canonical(o["from"])
+    to = AgentRun.canonical(o["to"])
+    claim = "#{key}'s #{attr} went from #{from} to #{to}"
+
+    case {Map.fetch(before, key), Map.fetch(after_step, key)} do
+      {:error, :error} ->
+        {:unknown, "#{key} is in neither snapshot: whether #{claim} is unknown", @state_atoms}
+
+      {:error, {:ok, _}} ->
+        {:out, "not: #{claim}: the step created #{key}", @state_atoms}
+
+      {{:ok, _}, :error} ->
+        {:out, "not: #{claim}: #{key} is gone after the step", @state_atoms}
+
+      {{:ok, was}, {:ok, now}} ->
+        case {attribute(was, attr), attribute(now, attr)} do
+          {w, n} when w == :error or n == :error ->
+            {:unknown,
+             "#{key}'s #{attr} is #{side(w)} before the step and #{side(n)} after it: " <>
+               "whether #{claim} is unknown", @state_atoms}
+
+          {{:ok, w}, {:ok, n}} ->
+            verdict(
+              same?(w, o["from"]) and same?(n, o["to"]),
+              "#{claim} (it was #{AgentRun.canonical(w)}, then #{AgentRun.canonical(n)})",
+              @state_atoms
+            )
+        end
+    end
+  end
+
+  # Both snapshots, each a map of records (a map of key to a map of attributes).
+  defp snapshots(%{state: nil}),
+    do: {:unknown, "the run did not record its state: what the step changed is unknown"}
+
+  defp snapshots(%{state: %{} = state}) do
+    case {snapshot(state, "before"), snapshot(state, "after")} do
+      {{:ok, before}, {:ok, after_step}} -> {:ok, before, after_step}
+      {{:unknown, why}, _} -> {:unknown, why}
+      {_, {:unknown, why}} -> {:unknown, why}
+    end
+  end
+
+  defp snapshots(_run),
+    do: {:unknown, "the run's state cannot be read: what the step changed is unknown"}
+
+  defp snapshot(state, side) do
+    case Map.get(state, side) do
+      nil ->
+        {:unknown,
+         "the run did not record its state #{side} the step: what it changed is unknown"}
+
+      %{} = records ->
+        if Enum.all?(records, fn {k, v} -> is_binary(k) and is_map(v) end),
+          do: {:ok, records},
+          else:
+            {:unknown, "the snapshot #{side} the step cannot be read: it is not a map of records"}
+
+      _other ->
+        {:unknown, "the snapshot #{side} the step cannot be read: it is not a map of records"}
+    end
+  end
+
+  defp state_keys(%{state: %{} = state}),
+    do: for(side <- ~w(before after), Map.get(state, side) != nil, do: "state." <> side)
+
+  defp state_keys(_run), do: []
+
+  # The keys `selectors` select in either snapshot, sorted; every key without selectors.
+  defp selected(nil, before, after_step),
+    do: {"the snapshots", union(before, after_step)}
+
+  defp selected(selectors, before, after_step),
+    do:
+      {Enum.join(selectors, ", "),
+       Enum.filter(union(before, after_step), &selected?(&1, selectors))}
+
+  defp union(a, b), do: Map.keys(a) |> Kernel.++(Map.keys(b)) |> Enum.uniq() |> Enum.sort()
+
+  defp count(selectors, snapshot), do: Enum.count(Map.keys(snapshot), &selected?(&1, selectors))
+
+  defp selected?(key, selectors) do
+    Enum.any?(selectors, fn selector ->
+      if String.ends_with?(selector, "*"),
+        do: String.starts_with?(key, String.trim_trailing(selector, "*")),
+        else: key == selector
+    end)
+  end
+
+  defp change(key, before, after_step) do
+    cond do
+      not Map.has_key?(before, key) -> "#{key} (created)"
+      not Map.has_key?(after_step, key) -> "#{key} (removed)"
+      true -> "#{key} (#{Enum.join(changed_attributes(before[key], after_step[key]), ", ")})"
+    end
+  end
+
+  defp changed_attributes(was, now) do
+    (Map.keys(was) ++ Map.keys(now))
+    |> Enum.uniq()
+    |> Enum.sort()
+    |> Enum.reject(&(Map.has_key?(was, &1) and Map.has_key?(now, &1) and same?(was[&1], now[&1])))
+  end
+
+  # Records hold attributes by name, string or atom.
+  defp attribute(record, attr) do
+    case Map.fetch(record, attr) do
+      {:ok, value} -> {:ok, value}
+      :error -> Map.fetch(AgentRun.stringify(record), attr)
+    end
+  end
+
+  defp side(:error), do: "not recorded"
+  defp side({:ok, value}), do: AgentRun.canonical(value)
+
+  defp signed(n) when n >= 0, do: "+#{n}"
+  defp signed(n), do: "#{n}"
+
+  # Equal as canonical JSON: 1 and 1.0, and atom and string keys, are the same value.
+  defp same?(a, b), do: AgentRun.canonical(a) == AgentRun.canonical(b)
 
   # --- helpers ----------------------------------------------------------------------
 

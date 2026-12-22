@@ -128,6 +128,11 @@
   claims there were none. Run code checks (`compile`, `test`, `probe`) outside
   the agent's tools and record their results on the run; never let the agent
   report its own check results.
+- To evidence what an agent's step did to records, record the `state` before
+  and after it on the run, keyed by the records' source keys, and observe it
+  with `state_unchanged`, `state_count_delta` or `state_transition`. Leave a
+  snapshot you could not read `nil`: it is `unknown`. Select records by key,
+  never by a resource name.
 - Agent-run criteria are data checked by `AgentRun.Criterion.problems/1`. Pass
   the runs that count to `AgentRun.Criterion.verdict/2` (a mission's final
   attempt, not its repairs). `insufficient` is never a pass.

@@ -66,7 +66,7 @@ defmodule AshAcceptance.AgentRun.Records do
 
   `opts` carry what the rows do not: `tree` (`%{commit:, id:}`), `locale`,
   `records` (what it wrote, from the host's audit rows), `refs`, `checks`,
-  `changes`, `answer` to override the run's `output`, and `budget_exhausted` to
+  `changes`, `state` (the before and after snapshots), `answer` to override the run's `output`, and `budget_exhausted` to
   override what the row says about its budget. `ok` is `true` for a
   call whose invocation succeeded, `false` for one that failed or was
   rejected, and absent when the call has no invocation (a read): pass
@@ -139,7 +139,8 @@ defmodule AshAcceptance.AgentRun.Records do
       "records" => opts[:records],
       "refs" => opts[:refs],
       "checks" => opts[:checks],
-      "changes" => opts[:changes]
+      "changes" => opts[:changes],
+      "state" => opts[:state]
     })
   end
 

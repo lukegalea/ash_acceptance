@@ -3,6 +3,18 @@
 ## 0.1.0 (unreleased)
 
 First version.
+- Agent runs record the state around their step: `AshAcceptance.AgentRun`'s `state`, the
+  host's `before` and `after` snapshots, each a map of a record's source key to its attributes
+  (`AgentRun.Records.from_records/4` takes `state:`). Three deterministic observations compare
+  them: `state_unchanged` (every record `keys` selects, or every record, is the same after the
+  step), `state_count_delta` (the selected records number exactly `delta` more, or fewer) and
+  `state_transition` (record `key`'s `attribute` went from `from` to `to`). Records are
+  selected by key (a key, or a prefix ending in `*`), never by a resource name. A snapshot not
+  recorded or not readable is `unknown`, and so is a comparison over nothing: a selection with
+  no record on either side, a delta of 0 over no records, a transition of a key in neither
+  snapshot or of an attribute a side does not hold. Each snapshot is an atom (`state.before`,
+  `state.after`, kind `:state`) that the facts cite; it is not shown to the prose judge. A run
+  with no `state` writes no `state` key, so its JSON and digest are unchanged.
 - `AshAcceptance.Adapters.Vllm` takes `verdict_opts` (`max_tokens`, `extra`, `attempts`),
   passed to `OpenAICompatible.verdict/3`, so `config :ash_acceptance, :judge` can turn reasoning
   off for a verdicter served by an OpenAI-compatible router: `verdict_opts: [max_tokens: 1024,

@@ -16,9 +16,12 @@ defmodule AshAcceptance.AgentRun.Atoms do
   | `record.<n>` | `:record` | the n-th record it wrote |
   | `check.<id>` | `:check` | a code check the host ran on its result |
   | `change.<n>` | `:change` | the n-th file it changed |
+  | `state.before`, `state.after` | `:state` | the snapshot the host read before or after the run's step |
 
   `n` counts from 1, in the order the run recorded them. A field the run did
-  not record has no atoms.
+  not record has no atoms. A snapshot is evidence for the state observations
+  only: it is not shown to the prose judge (`AshAcceptance.Compile`), which
+  is never asked about record-level state.
   """
 
   alias AshAcceptance.AgentRun
@@ -41,6 +44,7 @@ defmodule AshAcceptance.AgentRun.Atoms do
     |> Kernel.++(
       numbered(run.changes, "change", :change, &"#{&1["op"] || "changed"} #{&1["path"]}")
     )
+    |> Kernel.++(state(run.state))
     |> Enum.filter(&is_tuple/1)
     |> Map.new(fn {key, kind, text, value} ->
       {key, EvAtom.new(address(run, key), kind, nonblank(text, key), value)}
@@ -120,6 +124,20 @@ defmodule AshAcceptance.AgentRun.Atoms do
     output = if is_binary(c["output"]) and c["output"] != "", do: "\n" <> c["output"], else: ""
     head <> counts <> attestation <> output
   end
+
+  defp state(%{} = state) do
+    for side <- ~w(before after), snapshot = state[side], snapshot != nil do
+      {"state." <> side, :state, state_text(side, snapshot), snapshot}
+    end
+  end
+
+  defp state(_none), do: []
+
+  defp state_text(side, %{} = snapshot) do
+    "the records #{side} the step (#{map_size(snapshot)}): " <> AgentRun.canonical(snapshot)
+  end
+
+  defp state_text(side, _unreadable), do: "the snapshot #{side} the step is not a map of records"
 
   defp nonblank("", key), do: "(#{key} is empty)"
   defp nonblank(text, _key), do: text

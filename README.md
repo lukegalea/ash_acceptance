@@ -406,8 +406,32 @@ in it is deterministic (`AshAcceptance.AgentRun.Observe`):
 | `max_steps`, `within_budget`, `schema_valid`, `output_matches`, `facts`, `cites` | the run and its answer |
 | `compile`, `test`, `probe` | code checks the host ran on the result, outside the agent's tools, recorded on the run |
 | `locator`, `footprint` | the answer's text, and the files it changed |
+| `state_unchanged`, `state_count_delta`, `state_transition` | the records around the run's step, as the host read them before and after it (`state`) |
 
 A field the run did not record is `unknown`, never `in` or `out`.
+
+The state kinds compare two snapshots the host records on the run, each a map
+of a record's key (its source key, as the host names it) to its attributes. A
+criterion selects records by those keys, never by a resource name: a key, or a
+prefix ending in `*`.
+
+```elixir
+"state" => %{
+  "before" => %{"source=erp;stream=requests;external_id=REQ-1001" => %{"status" => "submitted"}},
+  "after" => %{
+    "source=erp;stream=requests;external_id=REQ-1001" => %{"status" => "approved"},
+    "audit:42" => %{"action" => "approve"}
+  }
+}
+
+%{"type" => "state_transition", "key" => "source=erp;stream=requests;external_id=REQ-1001",
+  "attribute" => "status", "from" => "submitted", "to" => "approved"}
+%{"type" => "state_count_delta", "keys" => ["audit:*"], "delta" => 1}
+%{"type" => "state_unchanged", "keys" => ["source=erp;stream=requests;*"]}
+```
+
+A snapshot that was not recorded or cannot be read is `unknown`, and so is a
+comparison over nothing (a selection that holds no record on either side).
 
 * **In the loop**: `AshAcceptance.AgentRun.Criterion.verdict(criterion, runs)` is
   pure (no tree, no judge, no network): what a done-condition calls on a final

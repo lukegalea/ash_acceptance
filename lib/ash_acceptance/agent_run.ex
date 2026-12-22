@@ -33,13 +33,15 @@ defmodule AshAcceptance.AgentRun do
   | `refs` | the references its tools returned (what an answer may cite) |
   | `checks` | code checks a host ran on its result, outside the agent's tools: `id`, `kind` (`compile`, `test`, `probe`), `command`, `exit`, `output`, `counts`, and its attestation: `ci` (the CI job that ran it, as `AshJourneys.CiJob` records one) and `environment` (`test`, `staging` or `operated`) (`AshAcceptance.AgentRun.Attestation`) |
   | `changes` | the files it changed: `path`, `op` |
+  | `state` | the records around the run's step, as the host read them before and after it: `%{"before" => snapshot, "after" => snapshot}`, a snapshot being a map of each record's key (its source key, as the host names it) to its attributes (`AshAcceptance.AgentRun.Observe`'s `state_*` kinds) |
 
   **Absent is not empty.** A field the host did not record is `nil`, and an
   observation that needs it is `unknown`, never `in` or `out`. `[]` means the
   host recorded that there were none.
 
   `digest/1` is the SHA-256 of the record's canonical JSON: the run's evidence
-  digest in a candidate.
+  digest in a candidate. A run with no `state` has no `state` key in its JSON,
+  so its digest is the one it had before the field existed.
   """
 
   alias AshAcceptance.AgentRun.Attestation
@@ -66,6 +68,7 @@ defmodule AshAcceptance.AgentRun do
     :refs,
     :checks,
     :changes,
+    :state,
     locale: "und"
   ]
 
@@ -84,7 +87,8 @@ defmodule AshAcceptance.AgentRun do
           records: [map()] | nil,
           refs: [String.t()] | nil,
           checks: [map()] | nil,
-          changes: [map()] | nil
+          changes: [map()] | nil,
+          state: %{String.t() => term()} | nil
         }
 
   @doc "The statuses a run may have."
@@ -122,7 +126,8 @@ defmodule AshAcceptance.AgentRun do
       records: a["records"],
       refs: a["refs"],
       checks: a["checks"],
-      changes: a["changes"]
+      changes: a["changes"],
+      state: a["state"]
     }
 
     case problems(run) do
@@ -152,7 +157,11 @@ defmodule AshAcceptance.AgentRun do
         "budget_exhausted must be a boolean",
       not tree?(run.tree) && "tree must name a full commit SHA and a full tree SHA",
       not (is_nil(run.refs) or (is_list(run.refs) and Enum.all?(run.refs, &is_binary/1))) &&
-        "refs must be a list of strings"
+        "refs must be a list of strings",
+      # A snapshot inside it that cannot be read is not a problem of the run: the
+      # state observations read it as unknown (`AshAcceptance.AgentRun.Observe`).
+      not (is_nil(run.state) or is_map(run.state)) &&
+        "state must be a map of the before and after snapshots"
     ]
     |> Kernel.++(
       for field <- @lists -- [:refs],
@@ -193,7 +202,11 @@ defmodule AshAcceptance.AgentRun do
   @doc "The run as JSON data."
   @spec to_json(t()) :: map()
   def to_json(%__MODULE__{} = run) do
-    run |> Map.from_struct() |> stringify()
+    # `state` is written only when recorded, so a run without it keeps its digest.
+    run
+    |> Map.from_struct()
+    |> then(fn m -> if is_nil(m.state), do: Map.delete(m, :state), else: m end)
+    |> stringify()
   end
 
   @doc "The SHA-256 of the run's canonical JSON: its evidence digest."

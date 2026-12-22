@@ -3,6 +3,21 @@
 ## 0.1.0 (unreleased)
 
 First version.
+- `AshAcceptance.Adapters.Vllm` takes `verdict_opts` (`max_tokens`, `extra`, `attempts`),
+  passed to `OpenAICompatible.verdict/3`, so `config :ash_acceptance, :judge` can turn reasoning
+  off for a verdicter served by an OpenAI-compatible router: `verdict_opts: [max_tokens: 1024,
+  extra: %{"reasoning" => %{"effort" => "none"}}]`. Without it, a model that reasons by default
+  (Claude over OpenRouter) spends the 600-token budget on its reasoning and the verdict stops
+  `bad_response: the chat response has no message content`. Options that are not these, or not
+  a positive integer (`max_tokens`, `attempts`) or a map (`extra`), are `invalid_config` at
+  load. `OpenAICompatible.verdict_options/1` is the check.
+- `OpenAICompatible.verdict/3` (the `Vllm` and `Splash` verdicter) asks again an answer that
+  says nothing: `supports` or `contradicts` citing no atom (before, recorded `insufficient: a
+  supports verdict that cites no atom`) or `insufficient` with a blank reason. The ask again
+  spells out the missing rule after the shortlist, up to `attempts` asks in all (3; `attempts:
+  1` asks once). Any other answer, and the last attempt's, is returned as given, so a model
+  that keeps answering nothing is still recorded `insufficient`. The asks share the judge's
+  `timeout_ms`.
 - `untranslated :none, except: ["Coverage", "Notice"]` leaves the listed msgids (matched
   verbatim) out of what counts as untranslated, for that observation only: text a user wrote
   that happens to equal a catalog msgid, shown as it is. `except:` must be a non-empty list of

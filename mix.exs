@@ -30,6 +30,8 @@ defmodule AshAcceptance.MixProject do
 
   defp deps do
     [
+      # Test-only: the static checks behind test/serial_files_guard_test.exs.
+      {:scoped_env, github: "lukegalea/scoped_env", tag: "v0.1.0", only: :test, runtime: false},
       # Pinned: a git dependency with no ref resolves to whatever its head is when a host
       # fetches it, not what this package was tested against.
       {:ash_journeys,

@@ -9,12 +9,20 @@ defmodule AshAcceptance.Adapters.Vllm do
       requests share a prefix. The probabilities are the top-20 logprobs of
       the option letters, exponentiated and renormalised over the letters; a
       response with no letter among them is a bad response.
-    * `verdict/2` (stage 4): `AshAcceptance.Adapters.OpenAICompatible`.
-    * `identity/1`: `GET <base>/models`.
+    * `verdict/2` (stage 4): `AshAcceptance.Adapters.OpenAICompatible`, with
+      the adapter's `verdict_opts`.
+    * `identity/1`: `GET <base>/models`, and the effective `verdict_opts`
+      (`OpenAICompatible.effective_verdict_options/1`, as JSON under
+      `"verdict_opts"`), so a candidate records how its verdicts were asked.
 
   Options as for `AshAcceptance.Adapters.Splash`: `base_url_env` or
   `base_url`, `model_env` or `model`, `api_key_env`, `timeout_ms`,
-  `concurrency`, `digest`, `http`.
+  `concurrency`, `digest`, `http`; and `verdict_opts`, the options of
+  `OpenAICompatible.verdict/3` (`max_tokens`, `extra`, `attempts`; checked by
+  `OpenAICompatible.verdict_options/1`). A router-hosted model that reasons
+  by default (Claude over OpenRouter) spends the response budget on its
+  reasoning and answers no content; turn reasoning off there with
+  `verdict_opts: [max_tokens: 1024, extra: %{"reasoning" => %{"effort" => "none"}}]`.
   """
 
   @behaviour AshAcceptance.Judge.Component
@@ -31,7 +39,8 @@ defmodule AshAcceptance.Adapters.Vllm do
   def configure(opts) do
     with {:ok, base} <- Http.option_or_env(opts, :base_url, :base_url_env, "vLLM base URL"),
          {:ok, model} <- Http.option_or_env(opts, :model, :model_env, "vLLM model"),
-         {:ok, key} <- api_key(opts) do
+         {:ok, key} <- api_key(opts),
+         {:ok, verdict_opts} <- OpenAICompatible.verdict_options(opts[:verdict_opts] || []) do
       {:ok,
        %{
          base_url: String.trim_trailing(base, "/"),
@@ -39,6 +48,7 @@ defmodule AshAcceptance.Adapters.Vllm do
          api_key: key,
          timeout_ms: opts[:timeout_ms] || 120_000,
          concurrency: opts[:concurrency] || 8,
+         verdict_opts: verdict_opts,
          http: opts[:http]
        }}
     end
@@ -52,7 +62,12 @@ defmodule AshAcceptance.Adapters.Vllm do
   end
 
   @impl AshAcceptance.Judge.Component
-  def identity(conf), do: OpenAICompatible.identity(conf, "vllm")
+  def identity(conf) do
+    with {:ok, identity} <- OpenAICompatible.identity(conf, "vllm") do
+      opts = OpenAICompatible.effective_verdict_options(conf.verdict_opts)
+      {:ok, Map.put(identity, "verdict_opts", Jason.encode!(opts))}
+    end
+  end
 
   @doc "The chat body of one decision (criterion first, the atom last)."
   @spec decision_body(String.t(), map(), %{id: String.t(), text: String.t()}) :: map()
@@ -149,5 +164,5 @@ defmodule AshAcceptance.Adapters.Vllm do
     do: {:error, {:bad_response, "the response carries no top logprobs"}}
 
   @impl AshAcceptance.Judge.Verdicter
-  def verdict(conf, request), do: OpenAICompatible.verdict(conf, request)
+  def verdict(conf, request), do: OpenAICompatible.verdict(conf, request, conf.verdict_opts)
 end

@@ -351,8 +351,11 @@ below; a check result never substitutes for a journey observation.
    more), then a written verdict over a shortlist. The verdict reads figures
    with their transcription, and its citations are constrained to the
    shortlist. A citation outside the shortlist makes the result
-   `insufficient`. Every decision and verdict is written to the ledger
-   (`AshAcceptance.Ledger`, over ash_judgments in the host) before it is used.
+   `insufficient`. The OpenAI-compatible verdicter asks again, up to three
+   asks in all, a `supports` or `contradicts` that cites no atom (otherwise
+   `insufficient`) and an `insufficient` with no reason. Every decision and
+   verdict is written to the ledger (`AshAcceptance.Ledger`, over ash_judgments
+   in the host) before it is used.
    **Every judged result is `review`** until a person certifies a band table
    (`AshAcceptance.Bands`). A prose criterion is always `review`.
 4. **Verdict** (`AshAcceptance.Verdict`): `met`, `not_met`, `insufficient`,
@@ -616,7 +619,7 @@ config :ash_acceptance, :judge,
 | Adapter | Implements | Wire |
 |---|---|---|
 | `Splash` | decider, verdicter | `/v1/judgments`: decision-mode option probabilities, text only. `/v1/chat/completions`: a `json_schema` verdict, with images |
-| `Vllm` | decider, verdicter | `/v1/chat/completions` with top-20 logprobs, renormalised over the option letters, criterion first. The same verdict |
+| `Vllm` | decider, verdicter | `/v1/chat/completions` with top-20 logprobs, renormalised over the option letters, criterion first. The same verdict; `verdict_opts` (`max_tokens`, `extra`, `attempts`) shape it, e.g. reasoning off over a router |
 | `Voyage` | embedder, reranker | `/v1/embeddings` and `/v1/rerank` |
 
 A host writes its own module for any behaviour these do not cover:

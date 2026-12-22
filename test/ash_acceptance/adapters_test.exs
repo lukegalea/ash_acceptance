@@ -284,6 +284,266 @@ defmodule AshAcceptance.AdaptersTest do
       assert String.starts_with?(user, "Criterion: Given a, when b, then c.")
       assert String.ends_with?(user, ~s({"id":"A1","text":"EVIDENCE TEXT"}))
     end
+
+    test "verdict_opts reach the verdict body: tokens and reasoning set by the host" do
+      answer = %{"verdict" => "supports", "reason" => "the heading", "cited_ids" => ["A1"]}
+
+      reply = fn _ ->
+        ok(%{"choices" => [%{"message" => %{"content" => Jason.encode!(answer)}}]})
+      end
+
+      request =
+        Prompts.verdict("The list is titled People.", [%{id: "A1", text: "t", image: nil}])
+
+      {:ok, conf} =
+        Vllm.configure(
+          base_url: "http://vllm.test/v1",
+          model: "m",
+          http: http(reply),
+          verdict_opts: [max_tokens: 1024, extra: %{"reasoning" => %{"effort" => "none"}}]
+        )
+
+      assert {:ok, %{verdict: "supports", cited_ids: ["A1"]}} = Vllm.verdict(conf, request)
+      r = received()
+      assert r.json["max_tokens"] == 1024
+      assert r.json["reasoning"] == %{"effort" => "none"}
+
+      {:ok, conf} = Vllm.configure(base_url: "http://vllm.test/v1", model: "m", http: http(reply))
+      assert {:ok, _} = Vllm.verdict(conf, request)
+      r = received()
+      assert r.json["max_tokens"] == 600
+      refute Map.has_key?(r.json, "reasoning")
+    end
+
+    test "verdict_opts that are not the verdict's options are an invalid config" do
+      for bad <- [
+            [max_tokens: 0],
+            [attempts: "3"],
+            [extra: [reasoning: :none]],
+            [extra: %{"pid" => self()}],
+            [temperature: 1],
+            %{max_tokens: 10}
+          ] do
+        assert {:error, {:invalid_config, _}} =
+                 Vllm.configure(base_url: "http://vllm.test/v1", model: "m", verdict_opts: bad)
+      end
+
+      config =
+        AshAcceptance.Test.StubJudge.config()
+        |> Keyword.put(
+          :verdicter,
+          {Vllm, base_url: "http://vllm.test/v1", model: "m", verdict_opts: [max_tokens: -1]}
+        )
+
+      assert {:error, %Stop{stage: :verdicter, reason: :invalid_config}} = Judge.load(config)
+    end
+
+    test "without verdict_opts the verdict body is the one it was before verdict_opts" do
+      answer = %{"verdict" => "supports", "reason" => "the heading", "cited_ids" => ["A1"]}
+
+      {:ok, conf} =
+        Vllm.configure(
+          base_url: "http://vllm.test/v1",
+          model: "m",
+          http:
+            http(fn _ ->
+              ok(%{"choices" => [%{"message" => %{"content" => Jason.encode!(answer)}}]})
+            end)
+        )
+
+      request =
+        Prompts.verdict("The list is titled People.", [
+          %{id: "A1", text: "People", image: nil},
+          %{id: "A2", text: "a figure", kind: "figure", image: <<1, 2>>}
+        ])
+
+      assert {:ok, %{verdict: "supports"}} = Vllm.verdict(conf, request)
+
+      assert received().json == %{
+               "model" => "m",
+               "messages" => [
+                 %{"role" => "system", "content" => Prompts.verdict_system()},
+                 %{
+                   "role" => "user",
+                   "content" => [
+                     %{
+                       "type" => "text",
+                       "text" => "Criterion: The list is titled People.\n\nShortlist (2 atoms):"
+                     },
+                     %{"type" => "text", "text" => ~s({"id":"A1","kind":null,"text":"People"})},
+                     %{
+                       "type" => "text",
+                       "text" => ~s({"id":"A2","kind":"figure","text":"a figure"})
+                     },
+                     %{"type" => "text", "text" => "Image of atom A2:"},
+                     %{
+                       "type" => "image_url",
+                       "image_url" => %{"url" => "data:image/png;base64,AQI="}
+                     },
+                     %{"type" => "text", "text" => "Answer as JSON: reason, cited_ids, verdict."}
+                   ]
+                 }
+               ],
+               "max_tokens" => 600,
+               "temperature" => 0,
+               "response_format" => %{
+                 "type" => "json_schema",
+                 "json_schema" => %{
+                   "name" => "verdict",
+                   "strict" => true,
+                   "schema" => %{
+                     "type" => "object",
+                     "properties" => %{
+                       "reason" => %{"type" => "string"},
+                       "cited_ids" => %{
+                         "type" => "array",
+                         "items" => %{"type" => "string", "enum" => ["A1", "A2"]}
+                       },
+                       "verdict" => %{
+                         "type" => "string",
+                         "enum" => ["supports", "contradicts", "insufficient"]
+                       }
+                     },
+                     "required" => ["reason", "cited_ids", "verdict"],
+                     "additionalProperties" => false
+                   }
+                 }
+               }
+             }
+
+      refute_received {:request, _}
+    end
+
+    test "identity records the effective verdict_opts: configs that ask differently differ" do
+      identity = fn verdict_opts ->
+        {:ok, conf} =
+          Vllm.configure(
+            base_url: "http://vllm.test/v1",
+            model: "m",
+            verdict_opts: verdict_opts,
+            http: http(fn _ -> ok(%{"data" => [%{"id" => "m", "digest" => "sha256:abc"}]}) end)
+          )
+
+        {:ok, identity} = Vllm.identity(conf)
+        identity
+      end
+
+      default = identity.([])
+
+      assert %{"model" => "m", "digest" => "sha256:abc", "runtime" => "vllm"} = default
+
+      assert Jason.decode!(default["verdict_opts"]) ==
+               %{"attempts" => 3, "max_tokens" => 600, "extra" => %{}}
+
+      # Spelling out the defaults asks the same way, so it records the same.
+      assert identity.(attempts: 3, max_tokens: 600, extra: %{}) == default
+
+      reasoning_off = identity.(max_tokens: 1024, extra: %{"reasoning" => %{"effort" => "none"}})
+      once = identity.(attempts: 1)
+
+      assert Jason.decode!(reasoning_off["verdict_opts"]) == %{
+               "attempts" => 3,
+               "max_tokens" => 1024,
+               "extra" => %{"reasoning" => %{"effort" => "none"}}
+             }
+
+      assert [default, reasoning_off, once] |> Enum.uniq() |> length() == 3
+      assert Map.delete(once, "verdict_opts") == Map.delete(default, "verdict_opts")
+    end
+  end
+
+  describe "a verdict that says nothing is asked again" do
+    # Answers the requests in turn with `answers`, the last one for every request after it.
+    defp answering(answers, verdict_opts \\ []) do
+      {:ok, queue} = Agent.start_link(fn -> answers end)
+
+      {:ok, conf} =
+        Vllm.configure(
+          base_url: "http://vllm.test/v1",
+          model: "m",
+          verdict_opts: verdict_opts,
+          http:
+            http(fn _ ->
+              answer =
+                Agent.get_and_update(queue, fn
+                  [last] -> {last, [last]}
+                  [next | rest] -> {next, rest}
+                end)
+
+              ok(%{"choices" => [%{"message" => %{"content" => Jason.encode!(answer)}}]})
+            end)
+        )
+
+      conf
+    end
+
+    defp verdict_request,
+      do: Prompts.verdict("The list is titled People.", [%{id: "A1", text: "t", image: nil}])
+
+    defp all_received(acc \\ []) do
+      receive do
+        {:request, r} -> all_received([r | acc])
+      after
+        0 -> Enum.reverse(acc)
+      end
+    end
+
+    defp texts(request),
+      do: Enum.map(Enum.at(request.json["messages"], 1)["content"], & &1["text"])
+
+    defp answer(verdict, reason, cited),
+      do: %{"verdict" => verdict, "reason" => reason, "cited_ids" => cited}
+
+    test "a supports that cites no atom is asked again with the citation rule" do
+      conf =
+        answering([
+          answer("supports", "placeholder", []),
+          answer("supports", "the heading", ["A1"])
+        ])
+
+      assert {:ok, %{verdict: "supports", reason: "the heading", cited_ids: ["A1"]}} =
+               Vllm.verdict(conf, verdict_request())
+
+      [first, second] = all_received()
+      refute Enum.any?(texts(first), &(&1 =~ "must cite"))
+
+      assert List.last(texts(second)) =~
+               "A supports or contradicts verdict must cite, in cited_ids"
+    end
+
+    test "an insufficient with no reason is asked again for its reason; one with a reason is not" do
+      conf =
+        answering([answer("insufficient", " ", []), answer("supports", "the heading", ["A1"])])
+
+      assert {:ok, %{verdict: "supports"}} = Vllm.verdict(conf, verdict_request())
+      [_first, second] = all_received()
+      assert List.last(texts(second)) =~ "Give the reason in one or two sentences"
+
+      conf = answering([answer("insufficient", "no atom shows the title", [])])
+
+      assert {:ok, %{verdict: "insufficient", reason: "no atom shows the title"}} =
+               Vllm.verdict(conf, verdict_request())
+
+      assert length(all_received()) == 1
+    end
+
+    test "the last attempt's answer is returned as given, each rule spelled out once" do
+      conf = answering([answer("contradicts", "", []), answer("insufficient", "", [])])
+
+      assert {:ok, %{verdict: "insufficient", reason: "", cited_ids: []}} =
+               Vllm.verdict(conf, verdict_request())
+
+      [_first, _second, third] = all_received()
+      rules = Enum.filter(texts(third), &(&1 =~ ~r/must cite|Give the reason/))
+      assert length(rules) == 2
+
+      once = answering([answer("contradicts", "", [])], attempts: 1)
+
+      assert {:ok, %{verdict: "contradicts", cited_ids: []}} =
+               Vllm.verdict(once, verdict_request())
+
+      assert length(all_received()) == 1
+    end
   end
 
   describe "Voyage" do

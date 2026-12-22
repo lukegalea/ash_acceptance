@@ -8,6 +8,11 @@ defmodule AshAcceptance.Cascade.Prompts do
   candidates of one criterion share a prefix (a runtime's prefix cache serves
   it once). The verdict request names the shortlist and asks for citations of
   it only.
+
+  The verdict version also covers the rules `verdict_rules/0`, which an
+  OpenAI-compatible verdicter spells out when it asks again an answer that says
+  nothing: a verdict that may have been asked again is a different prompt from
+  one that never could be.
   """
 
   @notes "Each evidence atom names its journey, locale and step. Judge only the evidence given; " <>
@@ -34,6 +39,13 @@ defmodule AshAcceptance.Cascade.Prompts do
                     "when insufficient), and never cite an id that is not in the shortlist. " <>
                     @notes
 
+  @cite_rule "A supports or contradicts verdict must cite, in cited_ids, the id of every atom it rests on. " <>
+               "If no atom supports or contradicts the criterion, answer insufficient with an empty cited_ids."
+
+  @reason_rule "Give the reason in one or two sentences: which atoms you read and what they show. " <>
+                 "If they do not settle the criterion, say what is missing in the reason; " <>
+                 "a verdict with no reason is not an answer."
+
   @doc "The decision options, in order."
   @spec options() :: [map()]
   def options, do: @options
@@ -41,6 +53,14 @@ defmodule AshAcceptance.Cascade.Prompts do
   @doc "The verdict system text."
   @spec verdict_system() :: String.t()
   def verdict_system, do: @verdict_system
+
+  @doc """
+  The rules spelled out when a verdict is asked again: `:cite` for a `supports`
+  or `contradicts` that cites no atom, `:reason` for an `insufficient` with a
+  blank reason. Part of the verdict version.
+  """
+  @spec verdict_rules() :: [cite: String.t(), reason: String.t()]
+  def verdict_rules, do: [cite: @cite_rule, reason: @reason_rule]
 
   @doc "The notes every request carries."
   @spec notes() :: String.t()
@@ -84,7 +104,7 @@ defmodule AshAcceptance.Cascade.Prompts do
   def versions do
     %{
       "decision" => sha([@notes, Jason.encode!(@options), "decision-v1"]),
-      "verdict" => sha([@verdict_system, "verdict-v1"])
+      "verdict" => sha([@verdict_system, @cite_rule, @reason_rule, "verdict-v2"])
     }
   end
 

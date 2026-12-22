@@ -320,6 +320,7 @@ defmodule AshAcceptance.AdaptersTest do
             [max_tokens: 0],
             [attempts: "3"],
             [extra: [reasoning: :none]],
+            [extra: %{"pid" => self()}],
             [temperature: 1],
             %{max_tokens: 10}
           ] do
@@ -335,6 +336,119 @@ defmodule AshAcceptance.AdaptersTest do
         )
 
       assert {:error, %Stop{stage: :verdicter, reason: :invalid_config}} = Judge.load(config)
+    end
+
+    test "without verdict_opts the verdict body is the one it was before verdict_opts" do
+      answer = %{"verdict" => "supports", "reason" => "the heading", "cited_ids" => ["A1"]}
+
+      {:ok, conf} =
+        Vllm.configure(
+          base_url: "http://vllm.test/v1",
+          model: "m",
+          http:
+            http(fn _ ->
+              ok(%{"choices" => [%{"message" => %{"content" => Jason.encode!(answer)}}]})
+            end)
+        )
+
+      request =
+        Prompts.verdict("The list is titled People.", [
+          %{id: "A1", text: "People", image: nil},
+          %{id: "A2", text: "a figure", kind: "figure", image: <<1, 2>>}
+        ])
+
+      assert {:ok, %{verdict: "supports"}} = Vllm.verdict(conf, request)
+
+      assert received().json == %{
+               "model" => "m",
+               "messages" => [
+                 %{"role" => "system", "content" => Prompts.verdict_system()},
+                 %{
+                   "role" => "user",
+                   "content" => [
+                     %{
+                       "type" => "text",
+                       "text" => "Criterion: The list is titled People.\n\nShortlist (2 atoms):"
+                     },
+                     %{"type" => "text", "text" => ~s({"id":"A1","kind":null,"text":"People"})},
+                     %{
+                       "type" => "text",
+                       "text" => ~s({"id":"A2","kind":"figure","text":"a figure"})
+                     },
+                     %{"type" => "text", "text" => "Image of atom A2:"},
+                     %{
+                       "type" => "image_url",
+                       "image_url" => %{"url" => "data:image/png;base64,AQI="}
+                     },
+                     %{"type" => "text", "text" => "Answer as JSON: reason, cited_ids, verdict."}
+                   ]
+                 }
+               ],
+               "max_tokens" => 600,
+               "temperature" => 0,
+               "response_format" => %{
+                 "type" => "json_schema",
+                 "json_schema" => %{
+                   "name" => "verdict",
+                   "strict" => true,
+                   "schema" => %{
+                     "type" => "object",
+                     "properties" => %{
+                       "reason" => %{"type" => "string"},
+                       "cited_ids" => %{
+                         "type" => "array",
+                         "items" => %{"type" => "string", "enum" => ["A1", "A2"]}
+                       },
+                       "verdict" => %{
+                         "type" => "string",
+                         "enum" => ["supports", "contradicts", "insufficient"]
+                       }
+                     },
+                     "required" => ["reason", "cited_ids", "verdict"],
+                     "additionalProperties" => false
+                   }
+                 }
+               }
+             }
+
+      refute_received {:request, _}
+    end
+
+    test "identity records the effective verdict_opts: configs that ask differently differ" do
+      identity = fn verdict_opts ->
+        {:ok, conf} =
+          Vllm.configure(
+            base_url: "http://vllm.test/v1",
+            model: "m",
+            verdict_opts: verdict_opts,
+            http: http(fn _ -> ok(%{"data" => [%{"id" => "m", "digest" => "sha256:abc"}]}) end)
+          )
+
+        {:ok, identity} = Vllm.identity(conf)
+        identity
+      end
+
+      default = identity.([])
+
+      assert %{"model" => "m", "digest" => "sha256:abc", "runtime" => "vllm"} = default
+
+      assert Jason.decode!(default["verdict_opts"]) ==
+               %{"attempts" => 3, "max_tokens" => 600, "extra" => %{}}
+
+      # Spelling out the defaults asks the same way, so it records the same.
+      assert identity.(attempts: 3, max_tokens: 600, extra: %{}) == default
+
+      reasoning_off = identity.(max_tokens: 1024, extra: %{"reasoning" => %{"effort" => "none"}})
+      once = identity.(attempts: 1)
+
+      assert Jason.decode!(reasoning_off["verdict_opts"]) == %{
+               "attempts" => 3,
+               "max_tokens" => 1024,
+               "extra" => %{"reasoning" => %{"effort" => "none"}}
+             }
+
+      assert [default, reasoning_off, once] |> Enum.uniq() |> length() == 3
+      assert Map.delete(once, "verdict_opts") == Map.delete(default, "verdict_opts")
     end
   end
 

@@ -11,7 +11,9 @@ defmodule AshAcceptance.Adapters.Vllm do
       response with no letter among them is a bad response.
     * `verdict/2` (stage 4): `AshAcceptance.Adapters.OpenAICompatible`, with
       the adapter's `verdict_opts`.
-    * `identity/1`: `GET <base>/models`.
+    * `identity/1`: `GET <base>/models`, and the effective `verdict_opts`
+      (`OpenAICompatible.effective_verdict_options/1`, as JSON under
+      `"verdict_opts"`), so a candidate records how its verdicts were asked.
 
   Options as for `AshAcceptance.Adapters.Splash`: `base_url_env` or
   `base_url`, `model_env` or `model`, `api_key_env`, `timeout_ms`,
@@ -60,7 +62,12 @@ defmodule AshAcceptance.Adapters.Vllm do
   end
 
   @impl AshAcceptance.Judge.Component
-  def identity(conf), do: OpenAICompatible.identity(conf, "vllm")
+  def identity(conf) do
+    with {:ok, identity} <- OpenAICompatible.identity(conf, "vllm") do
+      opts = OpenAICompatible.effective_verdict_options(conf.verdict_opts)
+      {:ok, Map.put(identity, "verdict_opts", Jason.encode!(opts))}
+    end
+  end
 
   @doc "The chat body of one decision (criterion first, the atom last)."
   @spec decision_body(String.t(), map(), %{id: String.t(), text: String.t()}) :: map()

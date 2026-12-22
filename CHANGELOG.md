@@ -9,8 +9,14 @@ First version.
   extra: %{"reasoning" => %{"effort" => "none"}}]`. Without it, a model that reasons by default
   (Claude over OpenRouter) spends the 600-token budget on its reasoning and the verdict stops
   `bad_response: the chat response has no message content`. Options that are not these, or not
-  a positive integer (`max_tokens`, `attempts`) or a map (`extra`), are `invalid_config` at
-  load. `OpenAICompatible.verdict_options/1` is the check.
+  a positive integer (`max_tokens`, `attempts`) or a map that encodes as JSON (`extra`), are
+  `invalid_config` at load. `OpenAICompatible.verdict_options/1` is the check. `Vllm.identity/1`
+  records the effective options, every default spelled out
+  (`OpenAICompatible.effective_verdict_options/1`), as JSON under `"verdict_opts"`, e.g.
+  `{"attempts":3,"extra":{},"max_tokens":600}` with none set: two configurations that ask
+  differently record different `components` in `Judge.versions/1`, and a certification made
+  under one does not pass the version check of a candidate compiled under the other. Every
+  `Vllm` component, the decider too, now has this key, so its identity differs from before.
 - `OpenAICompatible.verdict/3` (the `Vllm` and `Splash` verdicter) asks again an answer that
   says nothing: `supports` or `contradicts` citing no atom (before, recorded `insufficient: a
   supports verdict that cites no atom`) or `insufficient` with a blank reason. The ask again
@@ -18,6 +24,14 @@ First version.
   1` asks once). Any other answer, and the last attempt's, is returned as given, so a model
   that keeps answering nothing is still recorded `insufficient`. The asks share the judge's
   `timeout_ms`.
+  The two rules are `AshAcceptance.Cascade.Prompts.verdict_rules/0` and are part of the verdict
+  prompt version, now `verdict-v2`: `Prompts.versions()["verdict"]` is the SHA-256 of the system
+  text, both rules and `verdict-v2`. The ledger's `prompt_version` of a verdict and the
+  `prompts` of `Judge.versions/1` change with it, so a certification made under `verdict-v1`
+  no longer matches a candidate compiled now (`it does not name the candidate's model, prompt
+  and band-table versions`): recompile and certify again. That is intended, a changed prompt
+  invalidates what was certified under the old one. Without `verdict_opts` the verdict request
+  body is the same as before, byte for byte; only an answer that says nothing is asked again.
 - `untranslated :none, except: ["Coverage", "Notice"]` leaves the listed msgids (matched
   verbatim) out of what counts as untranslated, for that observation only: text a user wrote
   that happens to equal a catalog msgid, shown as it is. `except:` must be a non-empty list of

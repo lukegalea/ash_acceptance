@@ -15,20 +15,16 @@ defmodule AshAcceptance.Adapters.OpenAICompatible do
   `attempts` asks in all (3 by default, `attempts: 1` asks once). Any other
   answer is returned as the model gave it, and so is the last attempt's, so
   a model that keeps answering nothing is recorded as the same honest
-  `insufficient`. The asks share the judge's `timeout_ms`.
+  `insufficient`. The rules are `AshAcceptance.Cascade.Prompts.verdict_rules/0`,
+  part of the verdict prompt version. The asks share the judge's `timeout_ms`.
   """
 
   alias AshAcceptance.Adapters.Http
+  alias AshAcceptance.Cascade.Prompts
   alias AshAcceptance.Judge.Verdicter
 
   @attempts 3
-
-  @cite_rule "A supports or contradicts verdict must cite, in cited_ids, the id of every atom it rests on. " <>
-               "If no atom supports or contradicts the criterion, answer insufficient with an empty cited_ids."
-
-  @reason_rule "Give the reason in one or two sentences: which atoms you read and what they show. " <>
-                 "If they do not settle the criterion, say what is missing in the reason; " <>
-                 "a verdict with no reason is not an answer."
+  @max_tokens 600
 
   @verdict_options [:max_tokens, :extra, :attempts]
 
@@ -36,8 +32,8 @@ defmodule AshAcceptance.Adapters.OpenAICompatible do
   Checks verdict options as a host configures them (an adapter's
   `verdict_opts`): a keyword list of `max_tokens` (a positive integer, 600 by
   default), `extra` (a map merged into the chat body, e.g.
-  `%{"reasoning" => %{"effort" => "none"}}`) and `attempts` (a positive
-  integer, 3 by default).
+  `%{"reasoning" => %{"effort" => "none"}}`, so it must encode as JSON) and
+  `attempts` (a positive integer, 3 by default).
   """
   @spec verdict_options(term()) :: {:ok, keyword()} | {:error, {:invalid_config, String.t()}}
   def verdict_options(opts) do
@@ -62,11 +58,25 @@ defmodule AshAcceptance.Adapters.OpenAICompatible do
   defp valid_option?({key, value}) when key in [:max_tokens, :attempts],
     do: is_integer(value) and value > 0
 
-  defp valid_option?({:extra, value}), do: is_map(value)
+  defp valid_option?({:extra, value}), do: is_map(value) and match?({:ok, _}, Jason.encode(value))
   defp valid_option?(_other), do: false
 
-  defp option_rule(:extra), do: "must be a map"
+  defp option_rule(:extra), do: "must be a map that encodes as JSON"
   defp option_rule(_positive), do: "must be a positive integer"
+
+  @doc """
+  The verdict options `verdict/3` acts on, every default spelled out: what an
+  adapter records in its identity, so two configurations that ask differently
+  never record the same one.
+  """
+  @spec effective_verdict_options(keyword()) :: %{String.t() => term()}
+  def effective_verdict_options(opts) do
+    %{
+      "attempts" => Keyword.get(opts, :attempts, @attempts),
+      "max_tokens" => Keyword.get(opts, :max_tokens, @max_tokens),
+      "extra" => Keyword.get(opts, :extra, %{})
+    }
+  end
 
   @doc """
   The chat request body for `model` and a verdict `request`. Options:
@@ -98,7 +108,7 @@ defmodule AshAcceptance.Adapters.OpenAICompatible do
         %{"role" => "system", "content" => system},
         %{"role" => "user", "content" => content}
       ],
-      "max_tokens" => opts[:max_tokens] || 600,
+      "max_tokens" => opts[:max_tokens] || @max_tokens,
       "temperature" => 0,
       "response_format" => schema(ids)
     }
@@ -174,10 +184,10 @@ defmodule AshAcceptance.Adapters.OpenAICompatible do
 
   defp missing_rule(%{verdict: verdict, cited_ids: []})
        when verdict in ["supports", "contradicts"],
-       do: @cite_rule
+       do: Prompts.verdict_rules()[:cite]
 
   defp missing_rule(%{verdict: "insufficient", reason: reason}),
-    do: if(String.trim(reason) == "", do: @reason_rule)
+    do: if(String.trim(reason) == "", do: Prompts.verdict_rules()[:reason])
 
   defp missing_rule(_answer), do: nil
 

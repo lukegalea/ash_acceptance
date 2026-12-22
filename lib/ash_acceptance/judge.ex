@@ -13,8 +13,10 @@ defmodule AshAcceptance.Judge do
         ledger: {MyApp.Acceptance.JudgmentLedger, []}
 
   Each component is `{module, opts}`; `opts` may pin the model's digest
-  (`digest: "..."`). The settings: `timeout_ms` (each call, default 120 000),
-  `recall_k` (stage 1, 50), `decide_k` (stage 3, 20), `shortlist_k` (stage 4, 6),
+  (`digest: "..."`). The settings: `timeout_ms` (each call, default 120 000;
+  one verdict call may be several asks of the model, `OpenAICompatible`'s
+  `attempts`, and they share it), `recall_k` (stage 1, 50), `decide_k` (stage
+  3, 20), `shortlist_k` (stage 4, 6),
   `drop_at` (stage 3 drops an `irrelevant` answer at this probability, 0.85),
   `band_table` (an `AshAcceptance.Bands` a person certified, else none; a
   certifying run may name one with `mix ash_acceptance.certify --bands PATH`,

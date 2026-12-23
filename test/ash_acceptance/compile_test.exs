@@ -551,6 +551,115 @@ defmodule AshAcceptance.CompileTest do
       end
     end
 
+    # Answers the asks of each cascade whose first shortlisted atom `target?` picks
+    # with `script` in turn (its last answer after that), every other with a supports.
+    # A script step is `{verdict, cite, reason}`, `cite` one of `:first`, `:none`,
+    # `:outside` or `:first_and_outside`.
+    defp scripted(script, target?) do
+      {:ok, counts} = Agent.start_link(fn -> %{} end)
+
+      fn %{"shortlist" => [first | _] = shortlist} = request ->
+        if target?.(first) do
+          key = {request["criterion"], Enum.map(shortlist, & &1.id)}
+
+          n =
+            Agent.get_and_update(
+              counts,
+              &{Map.get(&1, key, 0), Map.update(&1, key, 1, fn n -> n + 1 end)}
+            )
+
+          {verdict, cite, reason} = Enum.at(script, n) || List.last(script)
+
+          cited =
+            case cite do
+              :first -> [first.id]
+              :none -> []
+              :outside -> ["A000000000000"]
+              :first_and_outside -> [first.id, "A000000000000"]
+            end
+
+          %{verdict: verdict, reason: reason, cited_ids: cited}
+        else
+          supports(request)
+        end
+      end
+    end
+
+    @still_actif "Dana still shows Actif in the people list."
+
+    for {name, script} <- [
+          {"uncited, then a supports",
+           [{"contradicts", :none, @still_actif}, {"supports", :first, @real_reason}]},
+          {"outside the shortlist, then a supports",
+           [{"contradicts", :outside, @still_actif}, {"supports", :first, @real_reason}]},
+          {"partly outside the shortlist, then a supports",
+           [{"contradicts", :first_and_outside, @still_actif}, {"supports", :first, @real_reason}]},
+          {"a short supports, an uncited one, then a supports",
+           [
+             {"supports", :first, "Yes"},
+             {"contradicts", :none, @still_actif},
+             {"supports", :first, @real_reason}
+           ]},
+          {"uncited at every ask", [{"contradicts", :none, @still_actif}]}
+        ] do
+      @script script
+      test "a contradiction asserted without a usable citation is a review item: #{name}" do
+        for table <- [nil, @certified] do
+          {:ok, candidate} =
+            compile([revoke("en"), revoke("fr")],
+              judge:
+                verdicter(scripted(@script, &(&1.text =~ "Actif")),
+                  decider: [decide: &actif/1],
+                  settings: [band_table: table]
+                )
+            )
+
+          ac1 = by_id(candidate)["OFF-1/AC-1"]
+          assert ac1["verdict"] == "review"
+
+          assert [%{"model_verdict" => "contradicts", "reason" => reason} = r] =
+                   Enum.filter(ac1["contradictions"], &(&1["verdict"] == "insufficient"))
+
+          assert reason =~ "contradiction asserted without a usable citation"
+          assert Enum.any?(r["asks"], &(&1["verdict"] == "contradicts"))
+          assert Enum.any?(ac1["reasons"], &(&1 =~ "a possible contradiction in fr"))
+
+          assert Enum.any?(
+                   AshAcceptance.Review.items(candidate),
+                   &(&1["criterion"] == "OFF-1/AC-1" and &1["kind"] == "contradiction")
+                 )
+
+          held =
+            Enum.filter(
+              verdict_entries(),
+              &(&1["predicate_id"] == "contradiction" and &1["value"] == "insufficient")
+            )
+
+          assert held != []
+
+          assert Enum.all?(
+                   held,
+                   &Enum.any?(&1["asks"], fn a -> a["verdict"] == "contradicts" end)
+                 )
+
+          verdict_requests()
+        end
+      end
+    end
+
+    test "a reason of invisible characters is blank" do
+      invisible = fn %{"shortlist" => [first | _]} ->
+        %{verdict: "supports", reason: String.duplicate("\u200B", 12), cited_ids: [first.id]}
+      end
+
+      {:ok, candidate} = compile([revoke("fr")], judge: verdicter(invisible))
+
+      assert [%{"verdict" => "insufficient", "attempts" => 3} = r] =
+               by_id(candidate)["OFF-1/AC-3"]["judged"]
+
+      assert kinds(r) == List.duplicate(["blank_reason"], 3)
+    end
+
     test "an insufficient citing outside the shortlist is not improved to supports" do
       outside = fn _ ->
         %{verdict: "insufficient", reason: @real_reason, cited_ids: ["A000000000000"]}

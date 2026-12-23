@@ -54,7 +54,14 @@ First version.
   a usable reason (placeholder_reason) in 3 asks: "placeholder"`), and any other is
   `insufficient`, even a `supports` citing atoms (`no usable reason in 3 asks
   (placeholder_reason): "placeholder"`). A `contradicts` kept either way is banded `review`,
-  never admitted, so a person decides it. Every ask is recorded: a stage-4 result (in
+  never admitted, so a person decides it. A contradiction the model asserted without a usable
+  citation (none, or one wholly or partly outside the shortlist), at the last ask or an earlier
+  one, settles to `insufficient` with `model_verdict` `contradicts`
+  (`Cascade.unanchored_contradiction?/1`) and a reason saying so (`contradiction asserted
+  without a usable citation ...`). Before, a contradiction search read such a result as none
+  found and the criterion could be `met`; now `Verdict` and `Review.items/1` make it a review
+  item and the criterion `review`. A reason of invisible format characters (a zero-width
+  space) is blank. Every ask is recorded: a stage-4 result (in
   `candidate.json`) and its ledger entry (`ledger.jsonl`) carry `attempts` and `asks` (each
   ask's `verdict`, `cited_ids`, `reason` and `malformed` kinds, in order), and a criterion's
   reason that names a judged result or a contradiction (review, insufficient, not met) says

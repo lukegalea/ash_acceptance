@@ -55,7 +55,12 @@ defmodule AshAcceptance.Cascade do
       answer it was kept over.
 
   A `contradicts` the cascade kept this way is banded `review`, never admitted:
-  a person decides it. Every ask is recorded: a stage-4 result (in the
+  a person decides it. A contradiction the model asserted without a usable
+  citation (none, or one outside the shortlist), at the last ask or an earlier
+  one, is `insufficient` with `model_verdict` `contradicts`
+  (`unanchored_contradiction?/1`) and a reason saying so; a contradiction
+  search does not read it as none found (`AshAcceptance.Verdict`,
+  `AshAcceptance.Review`): it is a review item. Every ask is recorded: a stage-4 result (in the
   candidate) and its ledger entry carry `attempts` and `asks` (each ask's
   `verdict`, `cited_ids`, `reason` and `malformed` kinds, in order), and a
   criterion's reason naming a judged result or a contradiction says
@@ -315,7 +320,6 @@ defmodule AshAcceptance.Cascade do
 
   @placeholders ~w(placeholder reason string text n/a na null nil todo tbd tba)
   @reason_kinds ["blank_reason", "placeholder_reason", "short_reason"]
-  @rank %{"supports" => 0, "insufficient" => 1, "contradicts" => 2}
 
   @doc "The words a verdict's whole reason may not be (`placeholder_reason`): what a model echoes from a schema."
   @spec placeholder_words() :: [String.t()]
@@ -424,9 +428,13 @@ defmodule AshAcceptance.Cascade do
     end
   end
 
-  # The result `asks` settle to. Verdicts only grow more adverse across asks
-  # (contradicts over insufficient over supports): the last ask settles it unless an
-  # earlier ask was more adverse, and then that one does, flagged for a person.
+  # The result `asks` settle to. A result only grows more adverse across asks, by
+  # rank: supports 0, insufficient 1, a contradiction asserted without a usable
+  # citation 2 (an `insufficient` that is still a review item, see
+  # `unanchored_contradiction?/1`), contradicts citing shortlisted atoms 3. The last
+  # ask settles it unless an earlier ask ranks higher; then that ask settles it,
+  # flagged for a person, its reason naming the ask kept and the answer it was kept
+  # over.
   defp settle(asks, ids) do
     n = length(asks)
     # Only a parsed last ask settles (an unparsable one stopped the compile).
@@ -438,10 +446,24 @@ defmodule AshAcceptance.Cascade do
       |> Enum.reject(fn {a, _i} -> a["verdict"] == nil end)
       |> Enum.max_by(fn {a, _i} -> floor_rank(a, ids) end)
 
-    if floor_rank(a, ids) > @rank[last.verdict],
+    if floor_rank(a, ids) > result_rank(last),
       do: overridden(a, i, n, last, ids),
       else: last
   end
+
+  @doc """
+  Whether a stage-4 result is a contradiction the model asserted without a usable
+  citation (none, or one outside the shortlist): `insufficient`, yet a person
+  must look at it, so a contradiction search does not read it as none found.
+  """
+  @spec unanchored_contradiction?(map()) :: boolean()
+  def unanchored_contradiction?(r),
+    do: r["verdict"] == "insufficient" and r["model_verdict"] == "contradicts"
+
+  defp result_rank(%{verdict: "contradicts"}), do: 3
+  defp result_rank(%{verdict: "insufficient", model_verdict: "contradicts"}), do: 2
+  defp result_rank(%{verdict: "insufficient"}), do: 1
+  defp result_rank(%{verdict: "supports"}), do: 0
 
   defp settle_last(a, ids, n) do
     outside = Enum.reject(a["cited_ids"], &(&1 in ids))
@@ -458,18 +480,18 @@ defmodule AshAcceptance.Cascade do
 
     cond do
       outside != [] ->
-        %{
+        unanchored(%{
           base
           | verdict: "insufficient",
             citation_error: "cited #{inspect(outside)}, outside the shortlist"
-        }
+        })
 
       "uncited" in a["malformed"] ->
-        %{
+        unanchored(%{
           base
           | verdict: "insufficient",
             citation_error: "a #{a["verdict"]} verdict that cites no atom"
-        }
+        })
 
       reason_only and a["verdict"] == "contradicts" ->
         %{
@@ -492,13 +514,26 @@ defmodule AshAcceptance.Cascade do
     end
   end
 
-  # How adverse an ask holds the result at least: a contradicts citing shortlisted
-  # atoms holds it at contradicts; a contradicts that cites nothing usable, or an
-  # insufficient that was not malformed for its reason alone, at insufficient.
-  defp floor_rank(%{"verdict" => "contradicts", "cited_ids" => [_ | _] = cited}, ids),
-    do: if(Enum.all?(cited, &(&1 in ids)), do: 2, else: 1)
+  # A contradiction without a usable citation names that in its reason, so the review
+  # item and the criterion's reason say why a person must look.
+  defp unanchored(%{model_verdict: "contradicts"} = r),
+    do: %{
+      r
+      | flagged: true,
+        reason:
+          "contradiction asserted without a usable citation (#{r.citation_error}): " <>
+            inspect(r.reason)
+    }
 
-  defp floor_rank(%{"verdict" => "contradicts"}, _ids), do: 1
+  defp unanchored(r), do: r
+
+  # How adverse an ask holds the result at least (the ranks of `settle/2`): a
+  # contradicts citing shortlisted atoms 3; a contradicts citing nothing usable 2;
+  # an insufficient malformed for more than a blank or placeholder reason 1.
+  defp floor_rank(%{"verdict" => "contradicts", "cited_ids" => [_ | _] = cited}, ids),
+    do: if(Enum.all?(cited, &(&1 in ids)), do: 3, else: 2)
+
+  defp floor_rank(%{"verdict" => "contradicts"}, _ids), do: 2
 
   defp floor_rank(%{"verdict" => "insufficient", "malformed" => kinds}, _ids),
     do: if(kinds != [] and Enum.all?(kinds, &(&1 in @reason_kinds)), do: 0, else: 1)
@@ -510,24 +545,36 @@ defmodule AshAcceptance.Cascade do
     why = if a["malformed"] == [], do: "", else: " (#{kinds(a)})"
     kept = "kept over the later #{last.model_verdict}: #{inspect(a["reason"])}"
 
-    if floor_rank(a, ids) == 2 do
-      %{
-        verdict: "contradicts",
-        model_verdict: "contradicts",
-        reason: "contradiction #{said}#{why}, #{kept}",
-        cited: a["cited_ids"],
-        citation_error: nil,
-        flagged: true
-      }
-    else
-      %{
-        verdict: "insufficient",
-        model_verdict: a["verdict"],
-        reason: "#{said}#{why}, #{kept}",
-        cited: [],
-        citation_error: nil,
-        flagged: true
-      }
+    case floor_rank(a, ids) do
+      3 ->
+        %{
+          verdict: "contradicts",
+          model_verdict: "contradicts",
+          reason: "contradiction #{said}#{why}, #{kept}",
+          cited: a["cited_ids"],
+          citation_error: nil,
+          flagged: true
+        }
+
+      2 ->
+        %{
+          verdict: "insufficient",
+          model_verdict: "contradicts",
+          reason: "contradiction asserted without a usable citation: #{said}#{why}, #{kept}",
+          cited: [],
+          citation_error: nil,
+          flagged: true
+        }
+
+      1 ->
+        %{
+          verdict: "insufficient",
+          model_verdict: a["verdict"],
+          reason: "#{said}#{why}, #{kept}",
+          cited: [],
+          citation_error: nil,
+          flagged: true
+        }
     end
   end
 
@@ -556,7 +603,9 @@ defmodule AshAcceptance.Cascade do
         true -> []
       end
 
-    citation ++ reason_kind(String.trim(reason), verdict, min_reason)
+    # Invisible format characters (a zero-width space) are not a reason.
+    visible = reason |> String.replace(~r/\p{Cf}/u, "") |> String.trim()
+    citation ++ reason_kind(visible, verdict, min_reason)
   end
 
   defp reason_kind("", _verdict, _min_reason), do: ["blank_reason"]

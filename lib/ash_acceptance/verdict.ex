@@ -350,18 +350,25 @@ defmodule AshAcceptance.Verdict do
            review}
 
         {"contradicts", _} ->
-          {out,
-           review ++
-             [
-               "a possible contradiction in #{r["locale"]}#{asked(r)}, for a person to decide: " <>
-                 "#{r["reason"]}"
-             ]}
+          {out, review ++ [possible_contradiction(r)]}
+
+        {"insufficient", _} ->
+          if AshAcceptance.Cascade.unanchored_contradiction?(r),
+            do: {out, review ++ [possible_contradiction(r)]},
+            else: {out, review}
 
         _none ->
           {out, review}
       end
     end)
   end
+
+  # A contradiction for a person: one not admitted, or one the model asserted without
+  # a usable citation (its reason says so).
+  defp possible_contradiction(r),
+    do:
+      "a possible contradiction in #{r["locale"]}#{asked(r)}, for a person to decide: " <>
+        "#{r["reason"]}"
 
   # A stage-4 verdict the cascade had to ask again says so: the asks are in the
   # result's `asks` and the ledger entry.

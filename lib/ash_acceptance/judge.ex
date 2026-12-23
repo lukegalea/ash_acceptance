@@ -18,9 +18,10 @@ defmodule AshAcceptance.Judge do
   6), `drop_at` (stage 3 drops an `irrelevant` answer at this probability,
   0.85), `verdict_attempts` (stage 4 asks a malformed verdict again, up to
   this many asks in all, 3; 1 never asks again; each ask is a call with its own
-  `timeout_ms`), `verdict_min_reason` (a verdict's reason shorter than this
-  many characters is malformed, 12; 1 accepts any reason that is not blank or
-  a placeholder; see `AshAcceptance.Cascade`),
+  `timeout_ms`), `verdict_min_reason` (a `supports` or `contradicts` whose
+  reason is shorter than this many characters is malformed, 12; an
+  `insufficient` is exempt, so "None found." is an answer; 1 accepts any
+  reason that is not blank or a placeholder; see `AshAcceptance.Cascade`),
   `band_table` (an `AshAcceptance.Bands` a person certified, else none; a
   certifying run may name one with `mix ash_acceptance.certify --bands PATH`,
   which replaces this one).

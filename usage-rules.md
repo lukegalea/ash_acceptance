@@ -93,9 +93,12 @@
   the cascade asks it again (`verdict_attempts`, `verdict_min_reason` in
   `config :ash_acceptance, :judge`) and records `attempts` and every ask
   (`asks`) on the ledger entry and the candidate's result. An `insufficient`
-  with a real reason is an answer, not a flake, and a verdict never improves
-  across asks: raising `verdict_attempts` cannot turn a `contradicts`, or an
-  `insufficient` that gave a real reason, into `supports`.
+  with a real reason is an answer, not a flake, and is never asked again. A
+  result never improves across asks, and a contradiction the model asserts in
+  any ask is never dropped: citing shortlisted atoms it stays `contradicts`
+  (`review`, never admitted); citing nothing usable it is `insufficient` and
+  still a review item that makes the criterion `review`. So raising
+  `verdict_attempts` cannot ask a contradiction away.
 - Configure the judge per host in `config/runtime.exs`, naming environment
   variables, never values. Send a host's evidence only to the endpoints that
   host may use. Voyage needs `zero_day_retention: true`, and only once the

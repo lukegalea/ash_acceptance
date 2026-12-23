@@ -93,8 +93,8 @@ defmodule AshAcceptance.Review do
 
     contradictions =
       for r <- c["contradictions"] || [],
-          r["verdict"] == "contradicts",
-          r["band"] != "admitted",
+          (r["verdict"] == "contradicts" and r["band"] != "admitted") or
+            AshAcceptance.Cascade.unanchored_contradiction?(r),
           do: {"contradiction", r}
 
     judged ++ contradictions

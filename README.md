@@ -107,6 +107,8 @@ tests use.
 
 <!-- package-card:journeys:start -->
 
+- [Check an agent's mission](https://github.com/lukegalea/ash_enterprise/blob/main/docs/journeys/en/check_an_agents_mission.md)
+
 A worked example that CI runs: [`test/ash_acceptance/compile_test.exs`](test/ash_acceptance/compile_test.exs).
 
 <!-- package-card:journeys:end -->

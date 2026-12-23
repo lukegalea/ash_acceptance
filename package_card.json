@@ -1,0 +1,87 @@
+{
+  "status": {
+    "stage": "early",
+    "note": "0.x and git only. The changelog marks 0.1.0 as unreleased."
+  },
+  "spectrum": {
+    "rung": "judgment",
+    "note": "Plain checks decide what they can. A model answers the rest, and a person reviews it until a band table is certified."
+  },
+  "links": {
+    "domain_map": "https://github.com/lukegalea/ash_enterprise/blob/main/docs/DOMAIN-MAP.md",
+    "spectrum": "https://github.com/lukegalea/ash_enterprise/blob/main/docs/manifesto/08-models-observe-declarations-decide.md#the-spectrum"
+  },
+  "works_with": [
+    {
+      "package": "ash_journeys",
+      "enables": "Criteria use the journeys' own names, and recorded journey runs are the evidence.",
+      "evidence": "lib/ash_acceptance/journeys.ex"
+    },
+    {
+      "package": "ash_rules",
+      "enables": "The deterministic facts are sorted into in, out and unknown by ash_rules.",
+      "evidence": "lib/ash_acceptance/rules.ex"
+    },
+    {
+      "package": "req",
+      "enables": "The shipped model adapters can call your endpoints.",
+      "evidence": "lib/ash_acceptance/adapters/http.ex"
+    },
+    {
+      "package": "ash_paper",
+      "enables": "The review packet is also written as a PDF that is read back.",
+      "evidence": "lib/ash_acceptance/packet/paper.ex"
+    },
+    {
+      "package": "ash_judgments",
+      "enables": "The judge ledger takes the field names of an ash_judgments ledger, so yours can record each model answer.",
+      "evidence": "lib/ash_acceptance/ledger.ex"
+    },
+    {
+      "package": "ash_compliance",
+      "enables": "A mission's decided runs become evidence for a control.",
+      "evidence": "lib/ash_acceptance/mission_evidence.ex"
+    }
+  ],
+  "surfaces": [
+    {
+      "name": "`use AshAcceptance.Spec`",
+      "kind": "DSL: items and criteria",
+      "evidence": "lib/ash_acceptance/spec.ex"
+    },
+    {
+      "name": "`mix ash_acceptance.plan`, `.lock`, `.export`",
+      "kind": "tasks: checks that need no browser and no model",
+      "evidence": "lib/mix/tasks/ash_acceptance.plan.ex"
+    },
+    {
+      "name": "`AshAcceptance.Compile.run/4`",
+      "kind": "function: recorded runs to verdicts",
+      "evidence": "lib/ash_acceptance/compile.ex"
+    },
+    {
+      "name": "`AshAcceptance.Gate`, `Certification`",
+      "kind": "release gate and signed statements",
+      "evidence": "lib/ash_acceptance/certification.ex"
+    },
+    {
+      "name": "`mix ash_acceptance.packet`, `.chain`",
+      "kind": "tasks: review packet and hash chain",
+      "evidence": "lib/mix/tasks/ash_acceptance.packet.ex"
+    },
+    {
+      "name": "`Judge.Embedder`, `Reranker`, `Decider`, `Verdicter`",
+      "kind": "behaviours for your own models",
+      "evidence": "lib/ash_acceptance/judge/verdicter.ex"
+    }
+  ],
+  "example": "test/ash_acceptance/compile_test.exs",
+  "limits": [
+    "It runs no browser. Evidence comes from runs that `ash_browser_tests` or your own runner records.",
+    "Journeys declare no stacks yet, so a criterion with `across stacks:` reports every stack missing.",
+    "A judged result stays `review` until a person certifies a band table.",
+    "A judge that is unavailable stops the compile. Nothing falls back.",
+    "You supply the model endpoints and the ledger, and you decide who may attest or sign.",
+    "The hash chain shows tampering only when its head is anchored somewhere else."
+  ]
+}

@@ -12,12 +12,22 @@ defmodule AshAcceptance.MixProject do
       elixirc_paths: elixirc_paths(Mix.env()),
       deps: deps(),
       description:
-        "Acceptance criteria for Ash applications, declared in the vocabulary their journeys use.",
+        "Write acceptance criteria for an Ash application in the words its user journeys use, and see which the recorded runs meet. People review and sign the result.",
       package: [
         licenses: ["MIT"],
         files: ~w(lib mix.exs README.md CHANGELOG.md usage-rules.md LICENSE)
       ],
-      docs: [main: "readme", extras: ["README.md", "CHANGELOG.md"]]
+      docs: [
+        main: "readme",
+        extras: [
+          "README.md",
+          "documentation/topics/criteria.md",
+          "documentation/topics/evidence-and-verdicts.md",
+          "documentation/topics/judge.md",
+          "documentation/topics/certifying.md",
+          "CHANGELOG.md"
+        ]
+      ]
     ]
   end
 

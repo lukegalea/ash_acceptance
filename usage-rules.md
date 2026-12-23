@@ -91,9 +91,11 @@
   configuration or the endpoint and compile again.
 - Do not retry a malformed verdict in your verdicter or around the compile:
   the cascade asks it again (`verdict_attempts`, `verdict_min_reason` in
-  `config :ash_acceptance, :judge`) and records `attempts` and `malformed`
-  on the ledger entry. An `insufficient` with a real reason is an answer, not
-  a flake; do not raise `verdict_attempts` to ask it until it says `supports`.
+  `config :ash_acceptance, :judge`) and records `attempts` and every ask
+  (`asks`) on the ledger entry and the candidate's result. An `insufficient`
+  with a real reason is an answer, not a flake, and a verdict never improves
+  across asks: raising `verdict_attempts` cannot turn a `contradicts`, or an
+  `insufficient` that gave a real reason, into `supports`.
 - Configure the judge per host in `config/runtime.exs`, naming environment
   variables, never values. Send a host's evidence only to the endpoints that
   host may use. Voyage needs `zero_day_retention: true`, and only once the

@@ -206,17 +206,23 @@ defmodule AshAcceptance.CompileTest do
 
   describe "a malformed verdict is asked again" do
     @real_reason "The people list shows Dana with the status Inactive."
+    @certified %Bands{version: "bt-1", certified_by: "qa", family: "stub"}
 
-    # A verdicter past the canary that answers `answer.(request)` to every other request,
-    # and tells the test each request it got.
-    defp verdicter(answer, settings \\ []) do
+    # A judge whose verdicter answers the canary correctly and `answer.(request)` to
+    # every other request, and tells the test each request it got. `opts`: `decider:`
+    # and `settings:` overrides.
+    defp verdicter(answer, opts \\ []) do
       canary_or = fn %{"shortlist" => [first | _] = shortlist} = request ->
         if Enum.map(shortlist, & &1.id) == ["C1", "C2"],
           do: %{verdict: "supports", reason: "the heading", cited_ids: [first.id]},
           else: answer.(request)
       end
 
-      judge(verdicter: [pid: self(), verdict: canary_or], settings: settings)
+      judge(
+        verdicter: [pid: self(), verdict: canary_or],
+        decider: Keyword.get(opts, :decider, []),
+        settings: Keyword.get(opts, :settings, [])
+      )
     end
 
     # The first ask answers `first`; an ask that spells out rules answers `again`.
@@ -225,6 +231,10 @@ defmodule AshAcceptance.CompileTest do
 
     defp supports(%{"shortlist" => [first | _]}),
       do: %{verdict: "supports", reason: @real_reason, cited_ids: [first.id]}
+
+    # Stage 3 answers contradicts for the French "Actif" status, so OFF-1/AC-1's
+    # contradiction search reaches stage 4 with that atom first in its shortlist.
+    defp actif(text), do: if(text =~ "Actif", do: {"contradicts", 0.95}, else: {"supports", 0.9})
 
     defp verdict_requests(acc \\ []) do
       receive do
@@ -239,6 +249,8 @@ defmodule AshAcceptance.CompileTest do
 
     defp verdict_entries, do: Enum.filter(drain_ledger(), &(&1["answer_kind"] == "verdict"))
 
+    defp kinds(result), do: Enum.map(result["asks"], & &1["malformed"])
+
     test "a placeholder reason is asked again with the reason rule, and the answer to that is used" do
       placeholder = fn _ -> %{verdict: "insufficient", reason: "placeholder", cited_ids: []} end
 
@@ -247,23 +259,23 @@ defmodule AshAcceptance.CompileTest do
 
       ac3 = by_id(candidate)["OFF-1/AC-3"]
 
-      assert [
-               %{
-                 "verdict" => "supports",
-                 "reason" => @real_reason,
-                 "attempts" => 2,
-                 "malformed" => [["placeholder_reason"]]
-               }
-             ] = ac3["judged"]
+      assert [%{"verdict" => "supports", "reason" => @real_reason, "attempts" => 2} = r] =
+               ac3["judged"]
 
+      assert kinds(r) == [["placeholder_reason"], []]
       assert ac3["verdict"] == "review"
+      assert Enum.any?(ac3["reasons"], &(&1 =~ "(verdict after 2 asks)"))
 
       entries = verdict_entries()
       assert entries != []
 
       for e <- entries do
-        assert %{"value" => "supports", "attempts" => 2, "malformed" => [["placeholder_reason"]]} =
-                 e
+        assert %{"value" => "supports", "attempts" => 2} = e
+
+        assert [
+                 %{"verdict" => "insufficient", "reason" => "placeholder", "cited_ids" => []},
+                 %{"verdict" => "supports", "reason" => @real_reason, "malformed" => []}
+               ] = e["asks"]
       end
 
       requests = verdict_requests()
@@ -273,62 +285,68 @@ defmodule AshAcceptance.CompileTest do
       assert Enum.all?(asked_again, &(&1["rules"] == [Prompts.verdict_rules()[:reason]]))
     end
 
-    test "an insufficient with a real reason is used as it is, asked once" do
-      insufficient = fn _ ->
-        %{verdict: "insufficient", reason: "No atom shows Dana after the revoke.", cited_ids: []}
+    test "an insufficient with a real reason, however short, is used as it is, asked once" do
+      for reason <- [
+            "No atom shows Dana after the revoke.",
+            "none found",
+            "None.",
+            "No.",
+            "Nothing contradicts it.",
+            "Rien.",
+            "Aucune contradiction.",
+            "未发现任何矛盾。"
+          ] do
+        insufficient = fn _ -> %{verdict: "insufficient", reason: reason, cited_ids: []} end
+        {:ok, candidate} = compile([revoke("fr")], judge: verdicter(insufficient))
+        ac3 = by_id(candidate)["OFF-1/AC-3"]
+
+        assert [%{"verdict" => "insufficient", "attempts" => 1} = r] = ac3["judged"]
+        assert kinds(r) == [[]], "#{reason} was asked again"
+        assert ac3["verdict"] == "insufficient"
+        assert Enum.any?(ac3["reasons"], &String.ends_with?(&1, reason))
+
+        entries = verdict_entries()
+        assert Enum.all?(entries, &(&1["attempts"] == 1))
+        requests = verdict_requests()
+        assert length(requests) == length(entries)
+        refute Enum.any?(requests, &Map.has_key?(&1, "rules"))
       end
-
-      {:ok, candidate} = compile([revoke("fr")], judge: verdicter(insufficient))
-      ac3 = by_id(candidate)["OFF-1/AC-3"]
-
-      assert [%{"verdict" => "insufficient", "attempts" => 1, "malformed" => []}] = ac3["judged"]
-      assert ac3["verdict"] == "insufficient"
-      assert Enum.any?(ac3["reasons"], &(&1 =~ "No atom shows Dana after the revoke."))
-
-      entries = verdict_entries()
-      assert Enum.all?(entries, &(&1["attempts"] == 1 and &1["malformed"] == []))
-      requests = verdict_requests()
-      assert length(requests) == length(entries)
-      refute Enum.any?(requests, &Map.has_key?(&1, "rules"))
     end
 
     test "the asks are bounded by verdict_attempts; still malformed at the last, it is insufficient" do
       # A supports that cites an atom, with a reason that says nothing.
-      echo = fn %{"shortlist" => [first | _]} ->
-        %{verdict: "supports", reason: "<reason>", cited_ids: [first.id]}
+      for reason <- ["<reason>", "`reason`", "**N/A**", "Text."] do
+        echo = fn %{"shortlist" => [first | _]} ->
+          %{verdict: "supports", reason: reason, cited_ids: [first.id]}
+        end
+
+        {:ok, candidate} = compile([revoke("fr")], judge: verdicter(echo))
+        ac3 = by_id(candidate)["OFF-1/AC-3"]
+
+        assert [
+                 %{"verdict" => "insufficient", "model_verdict" => "supports", "attempts" => 3} =
+                   r
+               ] = ac3["judged"]
+
+        assert kinds(r) == List.duplicate(["placeholder_reason"], 3)
+        assert ac3["verdict"] == "insufficient"
+
+        assert Enum.any?(
+                 ac3["reasons"],
+                 &(&1 =~ "no usable reason in 3 asks (placeholder_reason): #{inspect(reason)}")
+               )
+
+        entries = verdict_entries()
+        assert Enum.all?(entries, &(&1["value"] == "insufficient" and &1["attempts"] == 3))
+        assert length(verdict_requests()) == 3 * length(entries)
       end
 
-      {:ok, candidate} = compile([revoke("fr")], judge: verdicter(echo))
-      ac3 = by_id(candidate)["OFF-1/AC-3"]
-      three = List.duplicate(["placeholder_reason"], 3)
+      echo = fn %{"shortlist" => [first | _]} ->
+        %{verdict: "supports", reason: "placeholder", cited_ids: [first.id]}
+      end
 
-      assert [
-               %{
-                 "verdict" => "insufficient",
-                 "model_verdict" => "supports",
-                 "attempts" => 3,
-                 "malformed" => ^three
-               }
-             ] = ac3["judged"]
-
-      assert ac3["verdict"] == "insufficient"
-
-      assert Enum.any?(
-               ac3["reasons"],
-               &(&1 =~ ~s{no usable reason in 3 asks (placeholder_reason): "<reason>"})
-             )
-
-      entries = verdict_entries()
-
-      assert Enum.all?(
-               entries,
-               &(&1["value"] == "insufficient" and &1["attempts"] == 3 and
-                   &1["malformed"] == three)
-             )
-
-      assert length(verdict_requests()) == 3 * length(entries)
-
-      {:ok, candidate} = compile([revoke("fr")], judge: verdicter(echo, verdict_attempts: 1))
+      {:ok, candidate} =
+        compile([revoke("fr")], judge: verdicter(echo, settings: [verdict_attempts: 1]))
 
       assert [%{"verdict" => "insufficient", "attempts" => 1}] =
                by_id(candidate)["OFF-1/AC-3"]["judged"]
@@ -340,8 +358,8 @@ defmodule AshAcceptance.CompileTest do
       bare = fn _ -> %{verdict: "supports", reason: "ok", cited_ids: []} end
       {:ok, candidate} = compile([revoke("fr")], judge: verdicter(first_then(bare, &supports/1)))
 
-      assert [%{"verdict" => "supports", "malformed" => [["uncited", "short_reason"]]}] =
-               by_id(candidate)["OFF-1/AC-3"]["judged"]
+      assert [%{"verdict" => "supports"} = r] = by_id(candidate)["OFF-1/AC-3"]["judged"]
+      assert kinds(r) == [["uncited", "short_reason"], []]
 
       rules = Prompts.verdict_rules()
       again = Enum.filter(verdict_requests(), &Map.has_key?(&1, "rules"))
@@ -354,10 +372,46 @@ defmodule AshAcceptance.CompileTest do
       end
 
       {:ok, candidate} =
-        compile([revoke("fr")], judge: verdicter(cited_ok, verdict_min_reason: 1))
+        compile([revoke("fr")], judge: verdicter(cited_ok, settings: [verdict_min_reason: 1]))
 
-      assert [%{"verdict" => "supports", "attempts" => 1, "malformed" => []}] =
+      assert [%{"verdict" => "supports", "attempts" => 1}] =
                by_id(candidate)["OFF-1/AC-3"]["judged"]
+    end
+
+    test "a reason's length is counted in characters, not bytes" do
+      # 9 characters, 27 bytes: short.
+      short = fn %{"shortlist" => [first | _]} ->
+        %{verdict: "supports", reason: "列表显示为非活动。", cited_ids: [first.id]}
+      end
+
+      {:ok, candidate} = compile([revoke("fr")], judge: verdicter(first_then(short, &supports/1)))
+      assert [r] = by_id(candidate)["OFF-1/AC-3"]["judged"]
+      assert kinds(r) == [["short_reason"], []]
+
+      # 15 characters: a reason.
+      long = fn %{"shortlist" => [first | _]} ->
+        %{verdict: "supports", reason: "列表显示达娜为非活动状态，已撤销。", cited_ids: [first.id]}
+      end
+
+      {:ok, candidate} = compile([revoke("fr")], judge: verdicter(long))
+      assert [%{"attempts" => 1}] = by_id(candidate)["OFF-1/AC-3"]["judged"]
+    end
+
+    test "a citation outside the shortlist is asked again with the shortlist rule" do
+      outside = fn _ ->
+        %{verdict: "supports", reason: @real_reason, cited_ids: ["A000000000000"]}
+      end
+
+      {:ok, candidate} =
+        compile([revoke("fr")], judge: verdicter(first_then(outside, &supports/1)))
+
+      assert [%{"verdict" => "supports", "citation_error" => nil} = r] =
+               by_id(candidate)["OFF-1/AC-3"]["judged"]
+
+      assert kinds(r) == [["outside_shortlist"], []]
+      again = Enum.filter(verdict_requests(), &Map.has_key?(&1, "rules"))
+      assert again != []
+      assert Enum.all?(again, &(&1["rules"] == [Prompts.verdict_rules()[:shortlist]]))
     end
 
     test "an answer that is not the verdict's JSON is asked again; never parsed, it stops the compile" do
@@ -367,8 +421,11 @@ defmodule AshAcceptance.CompileTest do
 
       {:ok, candidate} = compile([revoke("fr")], judge: verdicter(first_then(bad, &supports/1)))
 
-      assert [%{"verdict" => "supports", "attempts" => 2, "malformed" => [["unparsable"]]}] =
+      assert [%{"verdict" => "supports", "attempts" => 2} = r] =
                by_id(candidate)["OFF-1/AC-3"]["judged"]
+
+      assert kinds(r) == [["unparsable"], []]
+      assert %{"verdict" => nil, "error" => "the verdict is not the JSON" <> _} = hd(r["asks"])
 
       again = Enum.filter(verdict_requests(), &Map.has_key?(&1, "rules"))
       assert again != []
@@ -379,6 +436,134 @@ defmodule AshAcceptance.CompileTest do
 
       assert detail =~ "(3 asks)"
       assert length(verdict_requests()) == 3
+    end
+
+    test "a contradiction still without a usable reason at the last ask stays a contradiction, for a person" do
+      contradicts = fn %{"shortlist" => [first | _]} ->
+        if first.text =~ "Actif",
+          do: %{verdict: "contradicts", reason: "placeholder", cited_ids: [first.id]},
+          else: supports(%{"shortlist" => [first]})
+      end
+
+      for table <- [nil, @certified] do
+        {:ok, candidate} =
+          compile([revoke("en"), revoke("fr")],
+            judge:
+              verdicter(contradicts, decider: [decide: &actif/1], settings: [band_table: table])
+          )
+
+        ac1 = by_id(candidate)["OFF-1/AC-1"]
+        assert ac1["verdict"] == "review"
+
+        assert [%{"verdict" => "contradicts", "band" => "review", "attempts" => 3} = r] =
+                 Enum.filter(ac1["contradictions"], &(&1["verdict"] == "contradicts"))
+
+        assert r["reason"] ==
+                 ~s{contradiction asserted without a usable reason (placeholder_reason) in 3 asks: "placeholder"}
+
+        assert Enum.any?(
+                 ac1["reasons"],
+                 &(&1 =~ "a possible contradiction in fr (verdict after 3 asks)")
+               )
+
+        assert AshAcceptance.Review.items(candidate)
+               |> Enum.any?(&(&1["criterion"] == "OFF-1/AC-1"))
+
+        drain_ledger()
+        verdict_requests()
+      end
+    end
+
+    test "a judged contradiction is not asked away: a later supports does not improve it" do
+      shop = fn %{"shortlist" => [first | _]} = request ->
+        if request["rules"],
+          do: supports(request),
+          else: %{verdict: "contradicts", reason: "Not revoked", cited_ids: [first.id]}
+      end
+
+      for table <- [nil, @certified] do
+        {:ok, candidate} =
+          compile([revoke("fr")], judge: verdicter(shop, settings: [band_table: table]))
+
+        ac3 = by_id(candidate)["OFF-1/AC-3"]
+        assert ac3["verdict"] == "review"
+
+        assert [%{"verdict" => "contradicts", "band" => "review", "attempts" => 2} = r] =
+                 ac3["judged"]
+
+        assert r["reason"] =~
+                 ~s{contradiction ask 1 of 2 answered contradicts (short_reason), kept over the later supports: "Not revoked"}
+
+        assert [%{"verdict" => "contradicts"}, %{"verdict" => "supports"}] = r["asks"]
+
+        for e <- verdict_entries() do
+          assert e["value"] == "contradicts"
+          assert [%{"verdict" => "contradicts"}, %{"verdict" => "supports"}] = e["asks"]
+        end
+
+        verdict_requests()
+      end
+    end
+
+    test "a contradiction found by the search is not asked away into insufficient" do
+      shop = fn %{"shortlist" => [first | _]} = request ->
+        cond do
+          not (first.text =~ "Actif") ->
+            supports(request)
+
+          request["rules"] ->
+            %{verdict: "insufficient", reason: "No atom clearly contradicts it.", cited_ids: []}
+
+          true ->
+            %{verdict: "contradicts", reason: "Still Actif", cited_ids: [first.id]}
+        end
+      end
+
+      # Under a certified table too: stage 3 agrees it contradicts, yet a kept
+      # contradiction is never admitted.
+      for table <- [nil, @certified] do
+        {:ok, candidate} =
+          compile([revoke("en"), revoke("fr")],
+            judge: verdicter(shop, decider: [decide: &actif/1], settings: [band_table: table])
+          )
+
+        ac1 = by_id(candidate)["OFF-1/AC-1"]
+        assert ac1["verdict"] == "review"
+
+        assert [%{"band" => "review", "model_verdict" => "contradicts"}] =
+                 Enum.filter(ac1["contradictions"], &(&1["verdict"] == "contradicts"))
+
+        kept =
+          verdict_entries()
+          |> Enum.filter(
+            &(&1["predicate_id"] == "contradiction" and &1["value"] == "contradicts")
+          )
+
+        assert kept != []
+
+        for e <- kept do
+          assert %{"band" => "review", "attempts" => 2} = e
+
+          assert [%{"verdict" => "contradicts"}, %{"verdict" => "insufficient"}] = e["asks"]
+        end
+
+        verdict_requests()
+      end
+    end
+
+    test "an insufficient citing outside the shortlist is not improved to supports" do
+      outside = fn _ ->
+        %{verdict: "insufficient", reason: @real_reason, cited_ids: ["A000000000000"]}
+      end
+
+      {:ok, candidate} =
+        compile([revoke("fr")], judge: verdicter(first_then(outside, &supports/1)))
+
+      assert [%{"verdict" => "insufficient", "attempts" => 2} = r] =
+               by_id(candidate)["OFF-1/AC-3"]["judged"]
+
+      assert r["reason"] =~
+               "ask 1 of 2 answered insufficient (outside_shortlist), kept over the later supports"
     end
   end
 

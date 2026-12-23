@@ -322,7 +322,7 @@ defmodule AshAcceptance.Verdict do
 
   defp judged(results) do
     Enum.reduce(results, {[], [], []}, fn r, {out, unknown, review} ->
-      what = "judged #{r["observation"]} in #{r["locale"]}"
+      what = "judged #{r["observation"]} in #{r["locale"]}#{asked(r)}"
 
       case {r["verdict"], r["band"]} do
         {"supports", "admitted"} ->
@@ -332,9 +332,8 @@ defmodule AshAcceptance.Verdict do
           {out ++ ["#{what}: admitted contradicts: #{r["reason"]}"], unknown, review}
 
         {"insufficient", _} ->
-          {out,
-           unknown ++
-             ["#{what} is insufficient: #{AshAcceptance.Cascade.why_insufficient(r)}"], review}
+          {out, unknown ++ ["#{what} is insufficient: #{r["citation_error"] || r["reason"]}"],
+           review}
 
         {verdict, _band} ->
           {out, unknown,
@@ -347,13 +346,15 @@ defmodule AshAcceptance.Verdict do
     Enum.reduce(results, {[], []}, fn r, {out, review} ->
       case {r["verdict"], r["band"]} do
         {"contradicts", "admitted"} ->
-          {out ++ ["an admitted contradiction in #{r["locale"]}: #{r["reason"]}"], review}
+          {out ++ ["an admitted contradiction in #{r["locale"]}#{asked(r)}: #{r["reason"]}"],
+           review}
 
         {"contradicts", _} ->
           {out,
            review ++
              [
-               "a possible contradiction in #{r["locale"]}, for a person to decide: #{r["reason"]}"
+               "a possible contradiction in #{r["locale"]}#{asked(r)}, for a person to decide: " <>
+                 "#{r["reason"]}"
              ]}
 
         _none ->
@@ -361,4 +362,9 @@ defmodule AshAcceptance.Verdict do
       end
     end)
   end
+
+  # A stage-4 verdict the cascade had to ask again says so: the asks are in the
+  # result's `asks` and the ledger entry.
+  defp asked(%{"attempts" => n}) when is_integer(n) and n > 1, do: " (verdict after #{n} asks)"
+  defp asked(_result), do: ""
 end

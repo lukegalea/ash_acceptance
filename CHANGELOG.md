@@ -39,17 +39,28 @@ First version.
   `placeholder_reason` (the reason, trimmed of spaces, punctuation and case, is nothing or one
   of `Cascade.placeholder_words/0`: `placeholder`, `reason`, `string`, `text`, `n/a`, ...: a
   model echoing its schema, as a ceremony's `insufficient: placeholder` did) and
-  `short_reason` (shorter than the judge's `verdict_min_reason`, 12 characters). The ask again
-  carries the rules the answer broke in the request's `"rules"`
+  `short_reason` (a `supports` or `contradicts` shorter than the judge's
+  `verdict_min_reason`, 12 characters; a short `insufficient`, "None found.", is an answer).
+  The ask again carries the rules the answer broke in the request's `"rules"`
   (`Prompts.verdict/3`), which `OpenAICompatible.verdict_body/3` spells out after the
   shortlist. A well-formed answer is used as it is: an `insufficient` with a real reason is
-  never asked again. Still malformed at the last ask, an `unparsable` answer stops the compile
-  (`bad_response`, its detail naming the asks) and any other is `insufficient`, even a
-  `supports` citing atoms; the criterion's reason says so (`Cascade.why_insufficient/1`: `no
-  usable reason in 3 asks (placeholder_reason): "placeholder"`). A stage-4 result and its
-  ledger entry carry `attempts` (the asks) and `malformed` (each malformed ask's kinds, in
-  order, `[]` when the first answer was well-formed), so a packet's ledger shows a model that
-  had to be asked again. `verdict_attempts` and `verdict_min_reason` must be positive integers
+  never asked again. A verdict never improves across asks (`contradicts` over `insufficient`
+  over `supports`): an earlier `contradicts` citing shortlisted atoms is kept over a later
+  `supports` or `insufficient`, and an earlier `contradicts` citing nothing usable, or an
+  `insufficient` malformed for more than its reason, holds the result at `insufficient`; the
+  reason names the ask kept and the answer it was kept over. Still malformed at the last ask,
+  an `unparsable` answer stops the compile (`bad_response`, its detail naming the asks), a
+  `contradicts` citing shortlisted atoms stays `contradicts` (`contradiction asserted without
+  a usable reason (placeholder_reason) in 3 asks: "placeholder"`), and any other is
+  `insufficient`, even a `supports` citing atoms (`no usable reason in 3 asks
+  (placeholder_reason): "placeholder"`). A `contradicts` kept either way is banded `review`,
+  never admitted, so a person decides it. Every ask is recorded: a stage-4 result (in
+  `candidate.json`) and its ledger entry (`ledger.jsonl`) carry `attempts` and `asks` (each
+  ask's `verdict`, `cited_ids`, `reason` and `malformed` kinds, in order), and a criterion's
+  reason that names a judged result or a contradiction (review, insufficient, not met) says
+  `(verdict after N asks)` when it took more than one; the packet shows those reasons, and the
+  asks themselves are in the ledger and the candidate (the packet does not read the ledger).
+  `verdict_attempts` and `verdict_min_reason` must be positive integers
   (`invalid_config` at load) and are recorded in `Judge.versions/1`'s `settings`.
   `OpenAICompatible.verdict/3` now asks once; its `attempts` option is gone (a host that set
   `verdict_opts: [attempts: n]` sets `verdict_attempts: n` on the judge).

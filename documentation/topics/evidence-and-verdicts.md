@@ -80,14 +80,22 @@ below; a check result never substitutes for a journey observation.
    verdicter, with the rule it broke spelled out, up to the judge's
    `verdict_attempts` asks in all (3): an answer that is not the verdict's
    JSON, a `supports` or `contradicts` that cites no atom or cites outside the
-   shortlist, and a reason that is blank, a schema placeholder (`placeholder`,
-   `reason`, `string`, `n/a`, ...) or shorter than `verdict_min_reason`
-   characters (12). An `insufficient` with a real reason is used as it is.
-   Still malformed at the last ask, the result is `insufficient` (an
-   unparsable one stops the compile). Every decision and verdict is written to
-   the ledger (`AshAcceptance.Ledger`, over ash_judgments in the host) before
-   it is used; a verdict's entry carries `attempts` and the `malformed` kinds
-   of each ask, so a model that had to be asked again shows there.
+   shortlist, and a reason that is blank or a schema placeholder (`placeholder`,
+   `reason`, `string`, `n/a`, ...), or, for a `supports` or `contradicts`,
+   shorter than `verdict_min_reason` characters (12). An `insufficient` with a
+   real reason, however short ("None found."), is used as it is. A verdict never
+   improves across asks: an earlier `contradicts` citing shortlisted atoms is
+   kept over a later `supports` or `insufficient`, and a `contradicts` still
+   without a usable reason at the last ask stays `contradicts`; either is
+   `review`, never admitted, with a reason that says so. Any other answer still
+   malformed at the last ask is `insufficient` (an unparsable one stops the
+   compile). Every decision and verdict is written to the ledger
+   (`AshAcceptance.Ledger`, over ash_judgments in the host) before it is used.
+   Every ask is recorded: a verdict's ledger entry (`ledger.jsonl` of a
+   certifying run) and its result in `candidate.json` carry `attempts` and
+   `asks` (each ask's verdict, citations, reason and malformed kinds), and a
+   criterion's reason naming a judged result or a contradiction says
+   `(verdict after N asks)` when it took more than one.
    **Every judged result is `review`** until a person certifies a band table
    (`AshAcceptance.Bands`). A prose criterion is always `review`.
 4. **Verdict** (`AshAcceptance.Verdict`): `met`, `not_met`, `insufficient`,

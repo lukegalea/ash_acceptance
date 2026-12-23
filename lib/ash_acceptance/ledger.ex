@@ -21,10 +21,11 @@ defmodule AshAcceptance.Ledger do
       `"insufficient"`), `band_table_version` (set only when a certified band
       table admitted it), `run_ids`, `tree`;
     * a verdict only: `attempts` (how many times the verdicter was asked) and
-      `malformed` (each malformed ask's kinds, in order, e.g.
-      `[["placeholder_reason"]]` for a first answer whose reason was a
-      placeholder and a second that was well-formed; see
-      `AshAcceptance.Cascade`).
+      `asks`, every ask in order: `%{"verdict", "cited_ids", "reason",
+      "malformed"}` (`malformed` its kinds, `[]` when well-formed; an
+      unparsable ask has a nil `verdict` and an `error`). `value`, `reason`
+      and `cited_ids` are what the asks settled to (`AshAcceptance.Cascade`),
+      so a first ask's `contradicts` stays visible after a later answer.
 
   `record/2` must answer `:ok` only once the entry is durable. Any other answer
   stops the compile (`AshAcceptance.Judge.Stop`, stage `:ledger`).

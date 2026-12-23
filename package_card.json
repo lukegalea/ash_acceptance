@@ -75,6 +75,12 @@
       "evidence": "lib/ash_acceptance/judge/verdicter.ex"
     }
   ],
+  "journeys": [
+    {
+      "title": "Check an agent's mission",
+      "page": "https://github.com/lukegalea/ash_enterprise/blob/main/docs/journeys/en/check_an_agents_mission.md"
+    }
+  ],
   "example": "test/ash_acceptance/compile_test.exs",
   "limits": [
     "It runs no browser. Evidence comes from runs that `ash_browser_tests` or your own runner records.",

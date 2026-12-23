@@ -1,0 +1,50 @@
+# The judge
+
+[Back to the README](../../README.md)
+
+## Configuring the judge
+
+```elixir
+# config/runtime.exs of one host
+config :ash_acceptance, :judge,
+  embedder: {AshAcceptance.Adapters.Voyage, model: "voyage-4", api_key_env: "VOYAGE_API_KEY", zero_day_retention: true},
+  reranker: {AshAcceptance.Adapters.Voyage, model: "rerank-2.5", api_key_env: "VOYAGE_API_KEY", zero_day_retention: true},
+  decider: {AshAcceptance.Adapters.Splash, base_url_env: "JUDGE_BASE_URL", model_env: "JUDGE_MODEL"},
+  verdicter: {AshAcceptance.Adapters.Splash, base_url_env: "JUDGE_BASE_URL", model_env: "JUDGE_MODEL"},
+  ledger: {MyApp.Acceptance.JudgmentLedger, []}
+```
+
+| Adapter | Implements | Wire |
+|---|---|---|
+| `Splash` | decider, verdicter | `/v1/judgments`: decision-mode option probabilities, text only. `/v1/chat/completions`: a `json_schema` verdict, with images |
+| `Vllm` | decider, verdicter | `/v1/chat/completions` with top-20 logprobs, renormalised over the option letters, criterion first. The same verdict; `verdict_opts` (`max_tokens`, `extra`, `attempts`) shape it, e.g. reasoning off over a router |
+| `Voyage` | embedder, reranker | `/v1/embeddings` and `/v1/rerank` |
+
+A host writes its own module for any behaviour these do not cover:
+`AshAcceptance.Judge.Embedder`, `Reranker`, `Decider`, `Verdicter`, plus
+`AshAcceptance.Judge.Component` and `AshAcceptance.Ledger`.
+
+A judge that is unavailable, when any criterion is asked of it, is a hard
+stop: `AshAcceptance.Judge.Stop` names the stage and the reason, and no
+candidate is written. The judge is unavailable when:
+
+* it is not configured, or an environment variable is missing;
+* Voyage is configured without `zero_day_retention: true` (`Judge.load!/1`
+  stops the host from booting);
+* an endpoint is down or times out;
+* a pinned model digest differs, or cannot be read;
+* the canary answers wrongly;
+* the ledger fails.
+
+Nothing falls back.
+
+**Where evidence goes is your configuration.** The package names no endpoint. Each host's configuration sends that
+host's evidence only to the inference it names.
+
+Voyage receives the claim and the text of the atoms that stage 0 matched. It
+never receives a manifest or a figure's image.
+
+CI runs every test with stubbed components. A live smoke test of the Splash
+adapter is tagged `:live` and is excluded by default. Run it by hand, with the
+endpoint's environment variables set:
+`mix test --only live test/live`.

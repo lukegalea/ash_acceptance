@@ -9,6 +9,7 @@ defmodule AshAcceptance.CompileTest do
   import AshAcceptance.Test.Evidence
 
   alias AshAcceptance.{Bands, Candidate, Compile, Gate, Judge}
+  alias AshAcceptance.Cascade.Prompts
   alias AshAcceptance.Judge.Stop
   alias AshAcceptance.Test.StubJudge
 
@@ -201,6 +202,184 @@ defmodule AshAcceptance.CompileTest do
 
     {:ok, candidate} = compile([revoke("fr")], judge: j)
     assert [%{"verdict" => "insufficient"}] = by_id(candidate)["OFF-1/AC-3"]["judged"]
+  end
+
+  describe "a malformed verdict is asked again" do
+    @real_reason "The people list shows Dana with the status Inactive."
+
+    # A verdicter past the canary that answers `answer.(request)` to every other request,
+    # and tells the test each request it got.
+    defp verdicter(answer, settings \\ []) do
+      canary_or = fn %{"shortlist" => [first | _] = shortlist} = request ->
+        if Enum.map(shortlist, & &1.id) == ["C1", "C2"],
+          do: %{verdict: "supports", reason: "the heading", cited_ids: [first.id]},
+          else: answer.(request)
+      end
+
+      judge(verdicter: [pid: self(), verdict: canary_or], settings: settings)
+    end
+
+    # The first ask answers `first`; an ask that spells out rules answers `again`.
+    defp first_then(first, again),
+      do: fn request -> if request["rules"], do: again.(request), else: first.(request) end
+
+    defp supports(%{"shortlist" => [first | _]}),
+      do: %{verdict: "supports", reason: @real_reason, cited_ids: [first.id]}
+
+    defp verdict_requests(acc \\ []) do
+      receive do
+        {:verdict_request, %{"shortlist" => shortlist} = r} ->
+          if Enum.map(shortlist, & &1.id) == ["C1", "C2"],
+            do: verdict_requests(acc),
+            else: verdict_requests([r | acc])
+      after
+        0 -> Enum.reverse(acc)
+      end
+    end
+
+    defp verdict_entries, do: Enum.filter(drain_ledger(), &(&1["answer_kind"] == "verdict"))
+
+    test "a placeholder reason is asked again with the reason rule, and the answer to that is used" do
+      placeholder = fn _ -> %{verdict: "insufficient", reason: "placeholder", cited_ids: []} end
+
+      {:ok, candidate} =
+        compile([revoke("fr")], judge: verdicter(first_then(placeholder, &supports/1)))
+
+      ac3 = by_id(candidate)["OFF-1/AC-3"]
+
+      assert [
+               %{
+                 "verdict" => "supports",
+                 "reason" => @real_reason,
+                 "attempts" => 2,
+                 "malformed" => [["placeholder_reason"]]
+               }
+             ] = ac3["judged"]
+
+      assert ac3["verdict"] == "review"
+
+      entries = verdict_entries()
+      assert entries != []
+
+      for e <- entries do
+        assert %{"value" => "supports", "attempts" => 2, "malformed" => [["placeholder_reason"]]} =
+                 e
+      end
+
+      requests = verdict_requests()
+      assert length(requests) == 2 * length(entries)
+      {first_asks, asked_again} = Enum.split_with(requests, &(not Map.has_key?(&1, "rules")))
+      assert length(first_asks) == length(entries)
+      assert Enum.all?(asked_again, &(&1["rules"] == [Prompts.verdict_rules()[:reason]]))
+    end
+
+    test "an insufficient with a real reason is used as it is, asked once" do
+      insufficient = fn _ ->
+        %{verdict: "insufficient", reason: "No atom shows Dana after the revoke.", cited_ids: []}
+      end
+
+      {:ok, candidate} = compile([revoke("fr")], judge: verdicter(insufficient))
+      ac3 = by_id(candidate)["OFF-1/AC-3"]
+
+      assert [%{"verdict" => "insufficient", "attempts" => 1, "malformed" => []}] = ac3["judged"]
+      assert ac3["verdict"] == "insufficient"
+      assert Enum.any?(ac3["reasons"], &(&1 =~ "No atom shows Dana after the revoke."))
+
+      entries = verdict_entries()
+      assert Enum.all?(entries, &(&1["attempts"] == 1 and &1["malformed"] == []))
+      requests = verdict_requests()
+      assert length(requests) == length(entries)
+      refute Enum.any?(requests, &Map.has_key?(&1, "rules"))
+    end
+
+    test "the asks are bounded by verdict_attempts; still malformed at the last, it is insufficient" do
+      # A supports that cites an atom, with a reason that says nothing.
+      echo = fn %{"shortlist" => [first | _]} ->
+        %{verdict: "supports", reason: "<reason>", cited_ids: [first.id]}
+      end
+
+      {:ok, candidate} = compile([revoke("fr")], judge: verdicter(echo))
+      ac3 = by_id(candidate)["OFF-1/AC-3"]
+      three = List.duplicate(["placeholder_reason"], 3)
+
+      assert [
+               %{
+                 "verdict" => "insufficient",
+                 "model_verdict" => "supports",
+                 "attempts" => 3,
+                 "malformed" => ^three
+               }
+             ] = ac3["judged"]
+
+      assert ac3["verdict"] == "insufficient"
+
+      assert Enum.any?(
+               ac3["reasons"],
+               &(&1 =~ ~s{no usable reason in 3 asks (placeholder_reason): "<reason>"})
+             )
+
+      entries = verdict_entries()
+
+      assert Enum.all?(
+               entries,
+               &(&1["value"] == "insufficient" and &1["attempts"] == 3 and
+                   &1["malformed"] == three)
+             )
+
+      assert length(verdict_requests()) == 3 * length(entries)
+
+      {:ok, candidate} = compile([revoke("fr")], judge: verdicter(echo, verdict_attempts: 1))
+
+      assert [%{"verdict" => "insufficient", "attempts" => 1}] =
+               by_id(candidate)["OFF-1/AC-3"]["judged"]
+
+      assert length(verdict_requests()) == length(verdict_entries())
+    end
+
+    test "a supports citing no atom, with a short reason, is asked again with both rules" do
+      bare = fn _ -> %{verdict: "supports", reason: "ok", cited_ids: []} end
+      {:ok, candidate} = compile([revoke("fr")], judge: verdicter(first_then(bare, &supports/1)))
+
+      assert [%{"verdict" => "supports", "malformed" => [["uncited", "short_reason"]]}] =
+               by_id(candidate)["OFF-1/AC-3"]["judged"]
+
+      rules = Prompts.verdict_rules()
+      again = Enum.filter(verdict_requests(), &Map.has_key?(&1, "rules"))
+      assert again != []
+      assert Enum.all?(again, &(&1["rules"] == [rules[:cite], rules[:reason]]))
+
+      # verdict_min_reason sets what is too short.
+      cited_ok = fn %{"shortlist" => [first | _]} ->
+        %{verdict: "supports", reason: "ok", cited_ids: [first.id]}
+      end
+
+      {:ok, candidate} =
+        compile([revoke("fr")], judge: verdicter(cited_ok, verdict_min_reason: 1))
+
+      assert [%{"verdict" => "supports", "attempts" => 1, "malformed" => []}] =
+               by_id(candidate)["OFF-1/AC-3"]["judged"]
+    end
+
+    test "an answer that is not the verdict's JSON is asked again; never parsed, it stops the compile" do
+      bad = fn _ ->
+        {:error, {:bad_response, "the verdict is not the JSON the schema asks for"}}
+      end
+
+      {:ok, candidate} = compile([revoke("fr")], judge: verdicter(first_then(bad, &supports/1)))
+
+      assert [%{"verdict" => "supports", "attempts" => 2, "malformed" => [["unparsable"]]}] =
+               by_id(candidate)["OFF-1/AC-3"]["judged"]
+
+      again = Enum.filter(verdict_requests(), &Map.has_key?(&1, "rules"))
+      assert again != []
+      assert Enum.all?(again, &(&1["rules"] == [Prompts.verdict_rules()[:json]]))
+
+      assert {:error, %Stop{stage: :verdicter, reason: :bad_response, detail: detail}} =
+               compile([revoke("fr")], judge: verdicter(fn _ -> "not a verdict" end))
+
+      assert detail =~ "(3 asks)"
+      assert length(verdict_requests()) == 3
+    end
   end
 
   test "stage 3 drops irrelevant atoms at 0.85 or more; with none left, the judged observation is insufficient" do
@@ -510,6 +689,13 @@ defmodule AshAcceptance.CompileTest do
 
       assert_raise Stop, ~r/judge unavailable/, fn ->
         Judge.load!(Keyword.delete(StubJudge.config(), :ledger))
+      end
+    end
+
+    test "verdict_attempts and verdict_min_reason that are not positive integers stop the load" do
+      for bad <- [[verdict_attempts: 0], [verdict_attempts: "3"], [verdict_min_reason: 0]] do
+        assert {:error, %Stop{stage: :config, reason: :invalid_config}} =
+                 Judge.load(StubJudge.config(settings: bad))
       end
     end
 

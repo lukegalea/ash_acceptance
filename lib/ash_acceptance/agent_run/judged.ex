@@ -122,7 +122,7 @@ defmodule AshAcceptance.AgentRun.Judged do
   end
 
   defp decide(%{"verdict" => "insufficient"} = r),
-    do: {"insufficient", [r["citation_error"] || r["reason"] || "insufficient evidence"]}
+    do: {"insufficient", [Cascade.why_insufficient(r) || "insufficient evidence"]}
 
   defp decide(%{"band" => "admitted", "verdict" => "supports"} = r),
     do: {"met", ["the model said supports, admitted by band table #{r["band_table_version"]}"]}

@@ -17,12 +17,18 @@ config :ash_acceptance, :judge,
 | Adapter | Implements | Wire |
 |---|---|---|
 | `Splash` | decider, verdicter | `/v1/judgments`: decision-mode option probabilities, text only. `/v1/chat/completions`: a `json_schema` verdict, with images |
-| `Vllm` | decider, verdicter | `/v1/chat/completions` with top-20 logprobs, renormalised over the option letters, criterion first. The same verdict; `verdict_opts` (`max_tokens`, `extra`, `attempts`) shape it, e.g. reasoning off over a router |
+| `Vllm` | decider, verdicter | `/v1/chat/completions` with top-20 logprobs, renormalised over the option letters, criterion first. The same verdict; `verdict_opts` (`max_tokens`, `extra`) shape it, e.g. reasoning off over a router |
 | `Voyage` | embedder, reranker | `/v1/embeddings` and `/v1/rerank` |
 
 A host writes its own module for any behaviour these do not cover:
 `AshAcceptance.Judge.Embedder`, `Reranker`, `Decider`, `Verdicter`, plus
 `AshAcceptance.Judge.Component` and `AshAcceptance.Ledger`.
+
+The cascade, not the adapter, asks a malformed verdict again, so a host's own
+verdicter gets it too: `verdict_attempts` (asks in all, 3) and
+`verdict_min_reason` (characters, 12) are judge settings beside `timeout_ms`.
+A verdicter should spell out the request's `"rules"` after the shortlist; one
+that ignores them is still asked again, with the same words.
 
 A judge that is unavailable, when any criterion is asked of it, is a hard
 stop: `AshAcceptance.Judge.Stop` names the stage and the reason, and no

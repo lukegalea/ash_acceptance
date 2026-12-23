@@ -318,7 +318,7 @@ defmodule AshAcceptance.AdaptersTest do
     test "verdict_opts that are not the verdict's options are an invalid config" do
       for bad <- [
             [max_tokens: 0],
-            [attempts: "3"],
+            [attempts: 3],
             [extra: [reasoning: :none]],
             [extra: %{"pid" => self()}],
             [temperature: 1],
@@ -432,117 +432,63 @@ defmodule AshAcceptance.AdaptersTest do
 
       assert %{"model" => "m", "digest" => "sha256:abc", "runtime" => "vllm"} = default
 
-      assert Jason.decode!(default["verdict_opts"]) ==
-               %{"attempts" => 3, "max_tokens" => 600, "extra" => %{}}
+      assert Jason.decode!(default["verdict_opts"]) == %{"max_tokens" => 600, "extra" => %{}}
 
       # Spelling out the defaults asks the same way, so it records the same.
-      assert identity.(attempts: 3, max_tokens: 600, extra: %{}) == default
+      assert identity.(max_tokens: 600, extra: %{}) == default
 
       reasoning_off = identity.(max_tokens: 1024, extra: %{"reasoning" => %{"effort" => "none"}})
-      once = identity.(attempts: 1)
 
       assert Jason.decode!(reasoning_off["verdict_opts"]) == %{
-               "attempts" => 3,
                "max_tokens" => 1024,
                "extra" => %{"reasoning" => %{"effort" => "none"}}
              }
 
-      assert [default, reasoning_off, once] |> Enum.uniq() |> length() == 3
-      assert Map.delete(once, "verdict_opts") == Map.delete(default, "verdict_opts")
+      assert reasoning_off != default
+      assert Map.delete(reasoning_off, "verdict_opts") == Map.delete(default, "verdict_opts")
     end
-  end
 
-  describe "a verdict that says nothing is asked again" do
-    # Answers the requests in turn with `answers`, the last one for every request after it.
-    defp answering(answers, verdict_opts \\ []) do
-      {:ok, queue} = Agent.start_link(fn -> answers end)
+    test "verdict_opts attempts points at the judge's verdict_attempts" do
+      assert {:error, {:invalid_config, message}} =
+               Vllm.configure(
+                 base_url: "http://vllm.test/v1",
+                 model: "m",
+                 verdict_opts: [attempts: 3]
+               )
+
+      assert message =~ "verdict_attempts"
+    end
+
+    test "the verdict asks once, and spells out the request's rules after the shortlist" do
+      answer = %{"verdict" => "insufficient", "reason" => "placeholder", "cited_ids" => []}
 
       {:ok, conf} =
         Vllm.configure(
           base_url: "http://vllm.test/v1",
           model: "m",
-          verdict_opts: verdict_opts,
           http:
             http(fn _ ->
-              answer =
-                Agent.get_and_update(queue, fn
-                  [last] -> {last, [last]}
-                  [next | rest] -> {next, rest}
-                end)
-
               ok(%{"choices" => [%{"message" => %{"content" => Jason.encode!(answer)}}]})
             end)
         )
 
-      conf
-    end
+      rules = Prompts.verdict_rules()
+      shortlist = [%{id: "A1", text: "t", image: nil}]
+      request = Prompts.verdict("The list is titled People.", shortlist, [rules[:reason]])
 
-    defp verdict_request,
-      do: Prompts.verdict("The list is titled People.", [%{id: "A1", text: "t", image: nil}])
+      # The adapter returns the answer as given: asking again is the cascade's.
+      assert {:ok, %{verdict: "insufficient", reason: "placeholder"}} =
+               Vllm.verdict(conf, request)
 
-    defp all_received(acc \\ []) do
-      receive do
-        {:request, r} -> all_received([r | acc])
-      after
-        0 -> Enum.reverse(acc)
-      end
-    end
+      r = received()
+      refute_received {:request, _}
+      [_system, %{"content" => content}] = r.json["messages"]
+      texts = Enum.map(content, & &1["text"])
 
-    defp texts(request),
-      do: Enum.map(Enum.at(request.json["messages"], 1)["content"], & &1["text"])
-
-    defp answer(verdict, reason, cited),
-      do: %{"verdict" => verdict, "reason" => reason, "cited_ids" => cited}
-
-    test "a supports that cites no atom is asked again with the citation rule" do
-      conf =
-        answering([
-          answer("supports", "placeholder", []),
-          answer("supports", "the heading", ["A1"])
-        ])
-
-      assert {:ok, %{verdict: "supports", reason: "the heading", cited_ids: ["A1"]}} =
-               Vllm.verdict(conf, verdict_request())
-
-      [first, second] = all_received()
-      refute Enum.any?(texts(first), &(&1 =~ "must cite"))
-
-      assert List.last(texts(second)) =~
-               "A supports or contradicts verdict must cite, in cited_ids"
-    end
-
-    test "an insufficient with no reason is asked again for its reason; one with a reason is not" do
-      conf =
-        answering([answer("insufficient", " ", []), answer("supports", "the heading", ["A1"])])
-
-      assert {:ok, %{verdict: "supports"}} = Vllm.verdict(conf, verdict_request())
-      [_first, second] = all_received()
-      assert List.last(texts(second)) =~ "Give the reason in one or two sentences"
-
-      conf = answering([answer("insufficient", "no atom shows the title", [])])
-
-      assert {:ok, %{verdict: "insufficient", reason: "no atom shows the title"}} =
-               Vllm.verdict(conf, verdict_request())
-
-      assert length(all_received()) == 1
-    end
-
-    test "the last attempt's answer is returned as given, each rule spelled out once" do
-      conf = answering([answer("contradicts", "", []), answer("insufficient", "", [])])
-
-      assert {:ok, %{verdict: "insufficient", reason: "", cited_ids: []}} =
-               Vllm.verdict(conf, verdict_request())
-
-      [_first, _second, third] = all_received()
-      rules = Enum.filter(texts(third), &(&1 =~ ~r/must cite|Give the reason/))
-      assert length(rules) == 2
-
-      once = answering([answer("contradicts", "", [])], attempts: 1)
-
-      assert {:ok, %{verdict: "contradicts", cited_ids: []}} =
-               Vllm.verdict(once, verdict_request())
-
-      assert length(all_received()) == 1
+      assert Enum.take(texts, -2) == [
+               "Answer as JSON: reason, cited_ids, verdict.",
+               rules[:reason]
+             ]
     end
   end
 

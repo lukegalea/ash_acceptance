@@ -13,11 +13,14 @@ defmodule AshAcceptance.Judge do
         ledger: {MyApp.Acceptance.JudgmentLedger, []}
 
   Each component is `{module, opts}`; `opts` may pin the model's digest
-  (`digest: "..."`). The settings: `timeout_ms` (each call, default 120 000;
-  one verdict call may be several asks of the model, `OpenAICompatible`'s
-  `attempts`, and they share it), `recall_k` (stage 1, 50), `decide_k` (stage
-  3, 20), `shortlist_k` (stage 4, 6),
-  `drop_at` (stage 3 drops an `irrelevant` answer at this probability, 0.85),
+  (`digest: "..."`). The settings: `timeout_ms` (each call, default 120 000),
+  `recall_k` (stage 1, 50), `decide_k` (stage 3, 20), `shortlist_k` (stage 4,
+  6), `drop_at` (stage 3 drops an `irrelevant` answer at this probability,
+  0.85), `verdict_attempts` (stage 4 asks a malformed verdict again, up to
+  this many asks in all, 3; 1 never asks again; each ask is a call with its own
+  `timeout_ms`), `verdict_min_reason` (a verdict's reason shorter than this
+  many characters is malformed, 12; 1 accepts any reason that is not blank or
+  a placeholder; see `AshAcceptance.Cascade`),
   `band_table` (an `AshAcceptance.Bands` a person certified, else none; a
   certifying run may name one with `mix ash_acceptance.certify --bands PATH`,
   which replaces this one).
@@ -55,6 +58,8 @@ defmodule AshAcceptance.Judge do
     decide_k: 20,
     shortlist_k: 6,
     drop_at: 0.85,
+    verdict_attempts: 3,
+    verdict_min_reason: 12,
     identities: %{},
     ready?: false
   ]
@@ -73,6 +78,8 @@ defmodule AshAcceptance.Judge do
           decide_k: pos_integer(),
           shortlist_k: pos_integer(),
           drop_at: float(),
+          verdict_attempts: pos_integer(),
+          verdict_min_reason: pos_integer(),
           identities: map(),
           ready?: boolean()
         }
@@ -160,12 +167,22 @@ defmodule AshAcceptance.Judge do
       recall_k: config[:recall_k] || 50,
       decide_k: config[:decide_k] || 20,
       shortlist_k: config[:shortlist_k] || 6,
-      drop_at: config[:drop_at] || 0.85
+      drop_at: config[:drop_at] || 0.85,
+      verdict_attempts: Keyword.get(config, :verdict_attempts, 3),
+      verdict_min_reason: Keyword.get(config, :verdict_min_reason, 12)
     }
 
     cond do
       not (is_number(settings.drop_at) and settings.drop_at > 0.5 and settings.drop_at <= 1) ->
         {:error, Stop.new(:config, :invalid_config, "drop_at must be over 0.5 and at most 1")}
+
+      not (is_integer(settings.verdict_attempts) and settings.verdict_attempts > 0) ->
+        {:error,
+         Stop.new(:config, :invalid_config, "verdict_attempts must be a positive integer")}
+
+      not (is_integer(settings.verdict_min_reason) and settings.verdict_min_reason > 0) ->
+        {:error,
+         Stop.new(:config, :invalid_config, "verdict_min_reason must be a positive integer")}
 
       settings.band_table != nil and not match?(%AshAcceptance.Bands{}, settings.band_table) ->
         {:error, Stop.new(:config, :invalid_config, "band_table must be an AshAcceptance.Bands")}
@@ -299,7 +316,9 @@ defmodule AshAcceptance.Judge do
         "recall_k" => judge.recall_k,
         "decide_k" => judge.decide_k,
         "shortlist_k" => judge.shortlist_k,
-        "drop_at" => judge.drop_at
+        "drop_at" => judge.drop_at,
+        "verdict_attempts" => judge.verdict_attempts,
+        "verdict_min_reason" => judge.verdict_min_reason
       },
       "band_table" => AshAcceptance.Bands.version(judge.band_table),
       # Which table admitted the judged results, and who certified it when, for

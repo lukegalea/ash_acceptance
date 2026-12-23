@@ -18,7 +18,7 @@ defmodule AshAcceptance.Adapters.Vllm do
   Options as for `AshAcceptance.Adapters.Splash`: `base_url_env` or
   `base_url`, `model_env` or `model`, `api_key_env`, `timeout_ms`,
   `concurrency`, `digest`, `http`; and `verdict_opts`, the options of
-  `OpenAICompatible.verdict/3` (`max_tokens`, `extra`, `attempts`; checked by
+  `OpenAICompatible.verdict/3` (`max_tokens`, `extra`; checked by
   `OpenAICompatible.verdict_options/1`). A router-hosted model that reasons
   by default (Claude over OpenRouter) spends the response budget on its
   reasoning and answers no content; turn reasoning off there with

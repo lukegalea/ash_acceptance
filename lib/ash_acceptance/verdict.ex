@@ -332,8 +332,9 @@ defmodule AshAcceptance.Verdict do
           {out ++ ["#{what}: admitted contradicts: #{r["reason"]}"], unknown, review}
 
         {"insufficient", _} ->
-          {out, unknown ++ ["#{what} is insufficient: #{r["citation_error"] || r["reason"]}"],
-           review}
+          {out,
+           unknown ++
+             ["#{what} is insufficient: #{AshAcceptance.Cascade.why_insufficient(r)}"], review}
 
         {verdict, _band} ->
           {out, unknown,

@@ -278,7 +278,8 @@ defmodule AshAcceptance.Test.StubJudge do
   Fixture: every judge component, answering from its options. `fail:` names a
   call (`:embed`, `:rerank`, `:decide`, `:verdict`, `:identity`) that answers
   `{reason, detail}`; `decide:` maps a candidate's text to `{answer, p}`;
-  `verdict:` maps the request to the verdict; `sleep:` delays every call.
+  `verdict:` maps the request to the verdict (or to `{:error, {reason,
+  detail}}`, answered as it is); `sleep:` delays every call.
   """
 
   @behaviour AshAcceptance.Judge.Component
@@ -371,7 +372,10 @@ defmodule AshAcceptance.Test.StubJudge do
           {:ok, %{verdict: "supports", reason: "the shortlist shows it", cited_ids: [first.id]}}
 
         fun ->
-          {:ok, fun.(request)}
+          case fun.(request) do
+            {:error, _} = error -> error
+            answer -> {:ok, answer}
+          end
       end
     end
   end

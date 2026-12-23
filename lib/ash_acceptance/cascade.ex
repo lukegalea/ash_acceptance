@@ -20,6 +20,30 @@ defmodule AshAcceptance.Cascade do
   contradiction search runs stage 4 only when stage 3 kept an atom it answered
   `contradicts`; else it found none (`"none"`).
 
+  ## A malformed verdict is asked again
+
+  A stage-4 answer is malformed, of these kinds:
+
+  | kind | when |
+  |---|---|
+  | `unparsable` | the verdicter answers `bad_response` (not the verdict's JSON), or a verdict that is not one of `Verdicter.verdicts/0` or lacks a field |
+  | `uncited` | a `supports` or `contradicts` that cites no atom |
+  | `outside_shortlist` | a citation of an id that is not in the shortlist |
+  | `blank_reason` | the reason is empty or whitespace |
+  | `placeholder_reason` | the reason, trimmed of spaces, punctuation and case, is one of `placeholder_words/0` or nothing |
+  | `short_reason` | the reason is shorter than the judge's `verdict_min_reason` characters (12) |
+
+  The cascade asks a malformed answer again, for any verdicter, with the rules
+  it broke (`Prompts.verdict_rules/0`) in the request's `"rules"`, up to the
+  judge's `verdict_attempts` asks in all (3). Each ask is its own
+  `Judge.call/3`. A well-formed answer is used as it is: an `insufficient`
+  with a real reason is never asked again. When the last ask is still
+  malformed, an `unparsable` one stops the compile (`bad_response`), and any
+  other is `insufficient` (`why_insufficient/1` says why). Every ask is
+  counted: a stage-4 result and its ledger entry carry `attempts` (the asks)
+  and `malformed` (each malformed ask's kinds, in order), so a model that
+  needed asking again shows in the packet's ledger.
+
   Any component that fails stops the compile (`AshAcceptance.Judge.Stop`):
   there is no lexical-only recall, no unranked shortlist, no fallback model.
   """
@@ -272,6 +296,27 @@ defmodule AshAcceptance.Cascade do
 
   # --- stage 4 --------------------------------------------------------------------
 
+  @placeholders ~w(placeholder reason string text n/a na none null nil todo tbd tba)
+
+  @doc "The words a verdict's whole reason may not be (`placeholder_reason`): what a model echoes from a schema."
+  @spec placeholder_words() :: [String.t()]
+  def placeholder_words, do: @placeholders
+
+  @doc """
+  Why a stage-4 result is `insufficient`, in words: its citation error, else
+  the malformed reason its last ask still gave, else the model's own reason.
+  """
+  @spec why_insufficient(map()) :: String.t() | nil
+  def why_insufficient(%{"citation_error" => error}) when is_binary(error), do: error
+
+  def why_insufficient(%{"malformed" => [_ | _] = malformed, "attempts" => attempts} = r)
+      when length(malformed) == attempts do
+    "no usable reason in #{attempts} #{if attempts == 1, do: "ask", else: "asks"} " <>
+      "(#{Enum.join(List.last(malformed), ", ")}): #{inspect(r["reason"])}"
+  end
+
+  def why_insufficient(r), do: r["reason"]
+
   defp shortlist(judge, %{kind: :contradiction}, kept, decisions) do
     {against, others} = Enum.split_with(kept, &(decisions[&1.id].answer == "contradicts"))
     Enum.take(against ++ others, judge.shortlist_k)
@@ -280,22 +325,24 @@ defmodule AshAcceptance.Cascade do
   defp shortlist(judge, _query, kept, _decisions), do: Enum.take(kept, judge.shortlist_k)
 
   defp verdict(judge, query, shortlist, decisions, base, ctx) do
-    {module, conf} = Judge.component(judge, :verdicter)
     ids = Enum.map(shortlist, & &1.id)
 
     with {:ok, items} <- shortlist_items(shortlist, ctx),
-         request = Prompts.verdict(query.claim, items),
-         {:ok, answer} <- Judge.call(judge, :verdicter, fn -> module.verdict(conf, request) end),
-         {:ok, answer} <- valid_verdict(answer) do
+         {:ok, answer, asks} <- ask(judge, query.claim, items, ids, []) do
       outside = Enum.reject(answer.cited_ids, &(&1 in ids))
+      last = List.last(asks)
+      malformed = Enum.reject(asks, &(&1 == []))
 
       {verdict, citation_error} =
         cond do
           outside != [] ->
             {"insufficient", "cited #{inspect(outside)}, outside the shortlist"}
 
-          answer.verdict in ["supports", "contradicts"] and answer.cited_ids == [] ->
+          "uncited" in last ->
             {"insufficient", "a #{answer.verdict} verdict that cites no atom"}
+
+          last != [] ->
+            {"insufficient", nil}
 
           true ->
             {answer.verdict, nil}
@@ -316,11 +363,14 @@ defmodule AshAcceptance.Cascade do
         "citation_error" => citation_error,
         "shortlist" => ids,
         "band" => Atom.to_string(band),
-        "band_table_version" => table_version
+        "band_table_version" => table_version,
+        "attempts" => length(asks),
+        "malformed" => malformed
       }
 
       entry =
-        entry(judge, query, ctx, "verdict", shortlist, %{
+        judge
+        |> entry(query, ctx, "verdict", shortlist, %{
           "value" => verdict,
           "reason" => answer.reason,
           "cited_ids" => answer.cited_ids,
@@ -329,8 +379,81 @@ defmodule AshAcceptance.Cascade do
           "profile" => "generative",
           "identity" => judge.identities[:verdicter]
         })
+        |> Map.merge(%{"attempts" => length(asks), "malformed" => malformed})
 
       with :ok <- record(judge, entry), do: {:ok, Map.merge(base, result)}
+    end
+  end
+
+  # Asks the verdicter, and asks a malformed answer again with the rules it broke
+  # spelled out, up to the judge's `verdict_attempts` asks in all. `asks` holds each
+  # earlier ask's malformed kinds, in order. `{:ok, answer, asks}` with this ask's
+  # kinds last (`[]` when well-formed), or the stop of a call that failed.
+  defp ask(judge, claim, items, ids, asks) do
+    {module, conf} = Judge.component(judge, :verdicter)
+    request = Prompts.verdict(claim, items, rules(asks))
+
+    answered =
+      with {:ok, answer} <- Judge.call(judge, :verdicter, fn -> module.verdict(conf, request) end),
+           do: valid_verdict(answer)
+
+    {kinds, outcome} =
+      case answered do
+        {:ok, answer} -> {malformed(answer, ids, judge.verdict_min_reason), answer}
+        {:error, %Stop{reason: :bad_response} = stop} -> {["unparsable"], stop}
+        {:error, stop} -> {:stop, stop}
+      end
+
+    asks = asks ++ [kinds]
+
+    cond do
+      kinds == :stop ->
+        {:error, outcome}
+
+      kinds != [] and length(asks) < judge.verdict_attempts ->
+        ask(judge, claim, items, ids, asks)
+
+      kinds == ["unparsable"] ->
+        {:error, %{outcome | detail: "#{outcome.detail} (#{length(asks)} asks)"}}
+
+      true ->
+        {:ok, outcome, asks}
+    end
+  end
+
+  defp rules(asks) do
+    asks
+    |> List.flatten()
+    |> Enum.map(&rule/1)
+    |> Enum.uniq()
+    |> Enum.map(&Keyword.fetch!(Prompts.verdict_rules(), &1))
+  end
+
+  defp rule("unparsable"), do: :json
+  defp rule("uncited"), do: :cite
+  defp rule("outside_shortlist"), do: :shortlist
+  defp rule(_reason_kind), do: :reason
+
+  defp malformed(%{verdict: verdict, reason: reason, cited_ids: cited}, ids, min_reason) do
+    citation =
+      cond do
+        Enum.any?(cited, &(&1 not in ids)) -> ["outside_shortlist"]
+        verdict in ["supports", "contradicts"] and cited == [] -> ["uncited"]
+        true -> []
+      end
+
+    citation ++ reason_kind(String.trim(reason), min_reason)
+  end
+
+  defp reason_kind("", _min_reason), do: ["blank_reason"]
+
+  defp reason_kind(reason, min_reason) do
+    bare = Regex.replace(~r/^[\s\p{P}\p{S}]+|[\s\p{P}\p{S}]+$/u, String.downcase(reason), "")
+
+    cond do
+      bare == "" or bare in @placeholders -> ["placeholder_reason"]
+      String.length(reason) < min_reason -> ["short_reason"]
+      true -> []
     end
   end
 

@@ -76,11 +76,18 @@ below; a check result never substitutes for a journey observation.
    more), then a written verdict over a shortlist. The verdict reads figures
    with their transcription, and its citations are constrained to the
    shortlist. A citation outside the shortlist makes the result
-   `insufficient`. The OpenAI-compatible verdicter asks again, up to three
-   asks in all, a `supports` or `contradicts` that cites no atom (otherwise
-   `insufficient`) and an `insufficient` with no reason. Every decision and
-   verdict is written to the ledger (`AshAcceptance.Ledger`, over ash_judgments
-   in the host) before it is used.
+   `insufficient`. The cascade asks a malformed verdict again, whatever the
+   verdicter, with the rule it broke spelled out, up to the judge's
+   `verdict_attempts` asks in all (3): an answer that is not the verdict's
+   JSON, a `supports` or `contradicts` that cites no atom or cites outside the
+   shortlist, and a reason that is blank, a schema placeholder (`placeholder`,
+   `reason`, `string`, `n/a`, ...) or shorter than `verdict_min_reason`
+   characters (12). An `insufficient` with a real reason is used as it is.
+   Still malformed at the last ask, the result is `insufficient` (an
+   unparsable one stops the compile). Every decision and verdict is written to
+   the ledger (`AshAcceptance.Ledger`, over ash_judgments in the host) before
+   it is used; a verdict's entry carries `attempts` and the `malformed` kinds
+   of each ask, so a model that had to be asked again shows there.
    **Every judged result is `review`** until a person certifies a band table
    (`AshAcceptance.Bands`). A prose criterion is always `review`.
 4. **Verdict** (`AshAcceptance.Verdict`): `met`, `not_met`, `insufficient`,

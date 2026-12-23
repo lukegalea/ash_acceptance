@@ -14,7 +14,10 @@ defmodule AshAcceptance.Review do
     * `"judged"`: a judged observation's result that is not admitted and not
       `insufficient` (an `insufficient` result is unknown, not a question);
     * `"contradiction"`: a contradiction search that answered `contradicts`
-      and was not admitted;
+      and was not admitted, or whose model asserted a contradiction without a
+      usable citation (`AshAcceptance.Cascade.unanchored_contradiction?/1`:
+      `insufficient`, `model_verdict` `contradicts`; only a result that
+      records its `asks`, so an older candidate's items do not change);
     * `"prose"`: every result of a prose criterion, which a person decides
       until it is typed.
 

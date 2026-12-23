@@ -60,7 +60,9 @@ First version.
   (`Cascade.unanchored_contradiction?/1`) and a reason saying so (`contradiction asserted
   without a usable citation ...`). Before, a contradiction search read such a result as none
   found and the criterion could be `met`; now `Verdict` and `Review.items/1` make it a review
-  item and the criterion `review`. A reason of invisible format characters (a zero-width
+  item and the criterion `review` (only for a result that records its `asks`: a candidate
+  compiled before keeps its verdicts and review items). On a judged observation it makes the
+  criterion `insufficient`, as before, with no review item. A reason of invisible format characters (a zero-width
   space) is blank. Every ask is recorded: a stage-4 result (in
   `candidate.json`) and its ledger entry (`ledger.jsonl`) carry `attempts` and `asks` (each
   ask's `verdict`, `cited_ids`, `reason` and `malformed` kinds, in order), and a criterion's

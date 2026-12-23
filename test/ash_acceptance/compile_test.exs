@@ -647,6 +647,65 @@ defmodule AshAcceptance.CompileTest do
       end
     end
 
+    test "an older candidate's uncited contradiction (no asks recorded) gains no review item" do
+      {:ok, candidate} =
+        compile([revoke("en"), revoke("fr")],
+          judge:
+            verdicter(
+              scripted([{"contradicts", :none, @still_actif}], &(&1.text =~ "Actif")),
+              decider: [decide: &actif/1]
+            )
+        )
+
+      # The same candidate as a compile before asking again recorded it: no `asks` or
+      # `attempts` on a result, and OFF-1/AC-1 met (its contradiction search held
+      # insufficient), re-digested so it still verifies.
+      json = Candidate.to_json(candidate)
+
+      criteria =
+        for c <- json["criteria"] do
+          old =
+            Map.update(c, "contradictions", [], fn rs ->
+              Enum.map(rs, &Map.drop(&1, ["asks", "attempts"]))
+            end)
+
+          if c["id"] == "OFF-1/AC-1",
+            do: Map.merge(old, %{"verdict" => "met", "reasons" => ["nothing contradicts it"]}),
+            else: old
+        end
+
+      body = Map.delete(%{json | "criteria" => criteria}, "digest")
+
+      digest =
+        body
+        |> Jason.encode!()
+        |> Jason.decode!()
+        |> AshJourneys.Ir.canonical_json()
+        |> AshAcceptance.Evidence.Atom.sha256()
+
+      old = Map.put(body, "digest", digest)
+      assert Candidate.verify(old) == :ok
+
+      refute Enum.any?(AshAcceptance.Review.items(old), &(&1["criterion"] == "OFF-1/AC-1"))
+
+      assert %{"verdict" => "met", "undecided" => []} =
+               Enum.find(AshAcceptance.Review.effective(old, []), &(&1["id"] == "OFF-1/AC-1"))
+
+      blocked =
+        case AshAcceptance.Certification.certifiable(old, [], []) do
+          {:ok, _waived} -> []
+          {:blocked, reasons} -> reasons
+        end
+
+      refute Enum.any?(blocked, &(&1 =~ "OFF-1/AC-1"))
+
+      # The candidate as compiled now does carry the item.
+      assert Enum.any?(
+               AshAcceptance.Review.items(candidate),
+               &(&1["criterion"] == "OFF-1/AC-1" and &1["kind"] == "contradiction")
+             )
+    end
+
     test "a reason of invisible characters is blank" do
       invisible = fn %{"shortlist" => [first | _]} ->
         %{verdict: "supports", reason: String.duplicate("\u200B", 12), cited_ids: [first.id]}

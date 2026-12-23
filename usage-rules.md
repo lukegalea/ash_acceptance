@@ -96,9 +96,12 @@
   with a real reason is an answer, not a flake, and is never asked again. A
   result never improves across asks, and a contradiction the model asserts in
   any ask is never dropped: citing shortlisted atoms it stays `contradicts`
-  (`review`, never admitted); citing nothing usable it is `insufficient` and
-  still a review item that makes the criterion `review`. So raising
-  `verdict_attempts` cannot ask a contradiction away.
+  (`review`, never admitted). Citing nothing usable, it is `insufficient`:
+  in a contradiction search it is still a review item that makes the
+  criterion `review`; on a judged observation it makes the criterion
+  `insufficient` (no review item: it blocks certification until waived or
+  given evidence, and never passes). So raising `verdict_attempts` cannot ask
+  a contradiction away.
 - Configure the judge per host in `config/runtime.exs`, naming environment
   variables, never values. Send a host's evidence only to the endpoints that
   host may use. Voyage needs `zero_day_retention: true`, and only once the

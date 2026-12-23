@@ -455,10 +455,15 @@ defmodule AshAcceptance.Cascade do
   Whether a stage-4 result is a contradiction the model asserted without a usable
   citation (none, or one outside the shortlist): `insufficient`, yet a person
   must look at it, so a contradiction search does not read it as none found.
+  Only a result that records its `asks` (compiled with asking again) is one: a
+  candidate compiled before keeps the verdicts and review items it was
+  compiled with.
   """
   @spec unanchored_contradiction?(map()) :: boolean()
   def unanchored_contradiction?(r),
-    do: r["verdict"] == "insufficient" and r["model_verdict"] == "contradicts"
+    do:
+      is_list(r["asks"]) and r["verdict"] == "insufficient" and
+        r["model_verdict"] == "contradicts"
 
   defp result_rank(%{verdict: "contradicts"}), do: 3
   defp result_rank(%{verdict: "insufficient", model_verdict: "contradicts"}), do: 2

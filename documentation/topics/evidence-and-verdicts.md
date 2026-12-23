@@ -88,8 +88,11 @@ below; a check result never substitutes for a journey observation.
    kept over a later `supports` or `insufficient`, and a `contradicts` still
    without a usable reason at the last ask stays `contradicts`; either is
    `review`, never admitted, with a reason that says so. A contradiction the
-   model asserted without a usable citation is `insufficient` but still a
-   review item, so the criterion is `review`, never `met`. Any other answer still
+   model asserted without a usable citation is `insufficient`: in a
+   contradiction search it is still a review item, so the criterion is
+   `review`, never `met`; on a judged observation the criterion is
+   `insufficient`, with no review item (it blocks certification unless
+   waived, and never passes). Any other answer still
    malformed at the last ask is `insufficient` (an unparsable one stops the
    compile). Every decision and verdict is written to the ledger
    (`AshAcceptance.Ledger`, over ash_judgments in the host) before it is used.

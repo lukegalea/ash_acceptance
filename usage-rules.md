@@ -89,6 +89,19 @@
 - Treat `AshAcceptance.Judge.Stop` as final. Do not catch it to retry with
   another model, lexical-only recall or a partial candidate. Fix the
   configuration or the endpoint and compile again.
+- Do not retry a malformed verdict in your verdicter or around the compile:
+  the cascade asks it again (`verdict_attempts`, `verdict_min_reason` in
+  `config :ash_acceptance, :judge`) and records `attempts` and every ask
+  (`asks`) on the ledger entry and the candidate's result. An `insufficient`
+  with a real reason is an answer, not a flake, and is never asked again. A
+  result never improves across asks, and a contradiction the model asserts in
+  any ask is never dropped: citing shortlisted atoms it stays `contradicts`
+  (`review`, never admitted). Citing nothing usable, it is `insufficient`:
+  in a contradiction search it is still a review item that makes the
+  criterion `review`; on a judged observation it makes the criterion
+  `insufficient` (no review item: it blocks certification until waived or
+  given evidence, and never passes). So raising `verdict_attempts` cannot ask
+  a contradiction away.
 - Configure the judge per host in `config/runtime.exs`, naming environment
   variables, never values. Send a host's evidence only to the endpoints that
   host may use. Voyage needs `zero_day_retention: true`, and only once the

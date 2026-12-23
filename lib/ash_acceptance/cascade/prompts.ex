@@ -9,10 +9,10 @@ defmodule AshAcceptance.Cascade.Prompts do
   it once). The verdict request names the shortlist and asks for citations of
   it only.
 
-  The verdict version also covers the rules `verdict_rules/0`, which an
-  OpenAI-compatible verdicter spells out when it asks again an answer that says
-  nothing: a verdict that may have been asked again is a different prompt from
-  one that never could be.
+  The verdict version also covers the rules `verdict_rules/0`, which the
+  cascade puts in the request (`"rules"`) when it asks a malformed verdict
+  again (`AshAcceptance.Cascade`): a verdict that may have been asked again is
+  a different prompt from one that never could be.
   """
 
   @notes "Each evidence atom names its journey, locale and step. Judge only the evidence given; " <>
@@ -44,7 +44,13 @@ defmodule AshAcceptance.Cascade.Prompts do
 
   @reason_rule "Give the reason in one or two sentences: which atoms you read and what they show. " <>
                  "If they do not settle the criterion, say what is missing in the reason; " <>
-                 "a verdict with no reason is not an answer."
+                 "a verdict with no reason, or a placeholder for one, is not an answer."
+
+  @shortlist_rule "Cite only ids that are in the shortlist, exactly as they are written there."
+
+  @json_rule "Answer with only the JSON object the response format asks for: " <>
+               "reason (a string), cited_ids (shortlist ids) and verdict " <>
+               "(supports, contradicts or insufficient)."
 
   @doc "The decision options, in order."
   @spec options() :: [map()]
@@ -55,12 +61,20 @@ defmodule AshAcceptance.Cascade.Prompts do
   def verdict_system, do: @verdict_system
 
   @doc """
-  The rules spelled out when a verdict is asked again: `:cite` for a `supports`
-  or `contradicts` that cites no atom, `:reason` for an `insufficient` with a
-  blank reason. Part of the verdict version.
+  The rules spelled out when a malformed verdict is asked again
+  (`AshAcceptance.Cascade`): `:cite` for a `supports` or `contradicts` that
+  cites no atom, `:shortlist` for a citation outside the shortlist, `:reason`
+  for a reason that is blank, a placeholder or too short, and `:json` for an
+  answer that is not the verdict's JSON. Part of the verdict version.
   """
-  @spec verdict_rules() :: [cite: String.t(), reason: String.t()]
-  def verdict_rules, do: [cite: @cite_rule, reason: @reason_rule]
+  @spec verdict_rules() :: [
+          cite: String.t(),
+          shortlist: String.t(),
+          reason: String.t(),
+          json: String.t()
+        ]
+  def verdict_rules,
+    do: [cite: @cite_rule, shortlist: @shortlist_rule, reason: @reason_rule, json: @json_rule]
 
   @doc "The notes every request carries."
   @spec notes() :: String.t()
@@ -93,18 +107,34 @@ defmodule AshAcceptance.Cascade.Prompts do
     }
   end
 
-  @doc "The stage-4 request for `claim` over `shortlist` (`[%{id:, text:, image:}]`)."
-  @spec verdict(String.t(), [map()]) :: map()
-  def verdict(claim, shortlist) do
-    %{"system" => @verdict_system, "criterion" => claim, "shortlist" => shortlist}
-  end
+  @doc """
+  The stage-4 request for `claim` over `shortlist` (`[%{id:, text:, image:}]`).
+  `rules` (texts of `verdict_rules/0`) are what an ask again spells out after
+  the shortlist, under `"rules"`; a first ask has none and no `"rules"` key.
+  """
+  @spec verdict(String.t(), [map()], [String.t()]) :: map()
+  def verdict(claim, shortlist, rules \\ [])
+
+  def verdict(claim, shortlist, []),
+    do: %{"system" => @verdict_system, "criterion" => claim, "shortlist" => shortlist}
+
+  def verdict(claim, shortlist, rules),
+    do: Map.put(verdict(claim, shortlist, []), "rules", rules)
 
   @doc "The prompt versions."
   @spec versions() :: %{String.t() => String.t()}
   def versions do
     %{
       "decision" => sha([@notes, Jason.encode!(@options), "decision-v1"]),
-      "verdict" => sha([@verdict_system, @cite_rule, @reason_rule, "verdict-v2"])
+      "verdict" =>
+        sha([
+          @verdict_system,
+          @cite_rule,
+          @shortlist_rule,
+          @reason_rule,
+          @json_rule,
+          "verdict-v3"
+        ])
     }
   end
 

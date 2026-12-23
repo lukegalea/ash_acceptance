@@ -7,33 +7,27 @@ defmodule AshAcceptance.Adapters.OpenAICompatible do
   are an enum of the shortlist's ids and whose `verdict` is an enum of
   `AshAcceptance.Judge.Verdicter.verdicts/0`. Temperature 0.
 
-  The schema lets `cited_ids` and `reason` be empty whatever the verdict is,
-  and a model sometimes gives an answer that says nothing: `supports` or
-  `contradicts` citing no atom (which the cascade records as `insufficient`),
-  or `insufficient` with a blank reason. `verdict/3` asks such an answer
-  again, with the missing part spelled out after the shortlist, up to
-  `attempts` asks in all (3 by default, `attempts: 1` asks once). Any other
-  answer is returned as the model gave it, and so is the last attempt's, so
-  a model that keeps answering nothing is recorded as the same honest
-  `insufficient`. The rules are `AshAcceptance.Cascade.Prompts.verdict_rules/0`,
-  part of the verdict prompt version. The asks share the judge's `timeout_ms`.
+  `verdict/3` asks once and returns the answer as the model gave it. The
+  schema lets `cited_ids` and `reason` be empty whatever the verdict is; the
+  cascade (`AshAcceptance.Cascade`) asks a malformed answer again, for every
+  verdicter, and the rules it spells out arrive in the request's `"rules"`,
+  each a text after the shortlist.
   """
 
   alias AshAcceptance.Adapters.Http
-  alias AshAcceptance.Cascade.Prompts
   alias AshAcceptance.Judge.Verdicter
 
-  @attempts 3
   @max_tokens 600
 
-  @verdict_options [:max_tokens, :extra, :attempts]
+  @verdict_options [:max_tokens, :extra]
 
   @doc """
   Checks verdict options as a host configures them (an adapter's
   `verdict_opts`): a keyword list of `max_tokens` (a positive integer, 600 by
-  default), `extra` (a map merged into the chat body, e.g.
-  `%{"reasoning" => %{"effort" => "none"}}`, so it must encode as JSON) and
-  `attempts` (a positive integer, 3 by default).
+  default) and `extra` (a map merged into the chat body, e.g.
+  `%{"reasoning" => %{"effort" => "none"}}`, so it must encode as JSON). How
+  often a verdict is asked is the judge's `verdict_attempts`, not an option
+  here.
   """
   @spec verdict_options(term()) :: {:ok, keyword()} | {:error, {:invalid_config, String.t()}}
   def verdict_options(opts) do
@@ -45,6 +39,11 @@ defmodule AshAcceptance.Adapters.OpenAICompatible do
         [{key, _} | _] when key in @verdict_options ->
           {:error, {:invalid_config, "verdict_opts #{key} #{option_rule(key)}"}}
 
+        [{:attempts, _} | _] ->
+          {:error,
+           {:invalid_config,
+            "verdict_opts has no :attempts; set the judge's verdict_attempts (asks in all)"}}
+
         [{key, _} | _] ->
           {:error,
            {:invalid_config,
@@ -55,8 +54,7 @@ defmodule AshAcceptance.Adapters.OpenAICompatible do
     end
   end
 
-  defp valid_option?({key, value}) when key in [:max_tokens, :attempts],
-    do: is_integer(value) and value > 0
+  defp valid_option?({:max_tokens, value}), do: is_integer(value) and value > 0
 
   defp valid_option?({:extra, value}), do: is_map(value) and match?({:ok, _}, Jason.encode(value))
   defp valid_option?(_other), do: false
@@ -72,21 +70,20 @@ defmodule AshAcceptance.Adapters.OpenAICompatible do
   @spec effective_verdict_options(keyword()) :: %{String.t() => term()}
   def effective_verdict_options(opts) do
     %{
-      "attempts" => Keyword.get(opts, :attempts, @attempts),
       "max_tokens" => Keyword.get(opts, :max_tokens, @max_tokens),
       "extra" => Keyword.get(opts, :extra, %{})
     }
   end
 
   @doc """
-  The chat request body for `model` and a verdict `request`. Options:
-  `max_tokens` (600), `extra` (merged into the body last) and `rules` (texts
-  spelled out after the shortlist, the ask-again rules of `verdict/3`).
+  The chat request body for `model` and a verdict `request`, its `"rules"`
+  (the cascade's ask-again rules) spelled out after the shortlist. Options:
+  `max_tokens` (600) and `extra` (merged into the body last).
   """
   @spec verdict_body(String.t(), map(), keyword()) :: map()
   def verdict_body(
         model,
-        %{"system" => system, "criterion" => criterion, "shortlist" => shortlist},
+        %{"system" => system, "criterion" => criterion, "shortlist" => shortlist} = request,
         opts \\ []
       ) do
     ids = Enum.map(shortlist, &to_string(&1.id))
@@ -100,7 +97,7 @@ defmodule AshAcceptance.Adapters.OpenAICompatible do
       ] ++
         Enum.flat_map(shortlist, &atom_content/1) ++
         [%{"type" => "text", "text" => "Answer as JSON: reason, cited_ids, verdict."}] ++
-        Enum.map(opts[:rules] || [], &%{"type" => "text", "text" => &1})
+        Enum.map(request["rules"] || [], &%{"type" => "text", "text" => &1})
 
     %{
       "model" => model,
@@ -161,43 +158,16 @@ defmodule AshAcceptance.Adapters.OpenAICompatible do
 
   @doc """
   Posts the verdict request to `base_url <> "/chat/completions"` and reads the
-  answer, asking again an answer that says nothing (see the moduledoc).
-  Options as for `verdict_body/3` and `verdict_options/1`.
+  answer. Options as for `verdict_body/3` and `verdict_options/1`.
   """
   @spec verdict(map(), map(), keyword()) :: {:ok, map()} | {:error, {atom(), String.t()}}
   def verdict(conf, request, opts \\ []) do
-    ask(conf, request, opts, Keyword.get(opts, :attempts, @attempts), [])
-  end
-
-  defp ask(conf, request, opts, left, rules) do
-    case post_verdict(conf, verdict_body(conf.model, request, Keyword.put(opts, :rules, rules))) do
-      {:ok, answer} = result when left > 1 ->
-        case missing_rule(answer) do
-          nil -> result
-          rule -> ask(conf, request, opts, left - 1, Enum.uniq(rules ++ [rule]))
-        end
-
-      other ->
-        other
-    end
-  end
-
-  defp missing_rule(%{verdict: verdict, cited_ids: []})
-       when verdict in ["supports", "contradicts"],
-       do: Prompts.verdict_rules()[:cite]
-
-  defp missing_rule(%{verdict: "insufficient", reason: reason}),
-    do: if(String.trim(reason) == "", do: Prompts.verdict_rules()[:reason])
-
-  defp missing_rule(_answer), do: nil
-
-  defp post_verdict(conf, body) do
     with {:ok, response} <-
            Http.request(conf, %{
              method: :post,
              url: conf.base_url <> "/chat/completions",
              headers: Http.auth(conf[:api_key]),
-             json: body,
+             json: verdict_body(conf.model, request, opts),
              timeout_ms: conf.timeout_ms
            }) do
       parse_verdict(response)

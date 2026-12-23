@@ -322,7 +322,7 @@ defmodule AshAcceptance.Verdict do
 
   defp judged(results) do
     Enum.reduce(results, {[], [], []}, fn r, {out, unknown, review} ->
-      what = "judged #{r["observation"]} in #{r["locale"]}"
+      what = "judged #{r["observation"]} in #{r["locale"]}#{asked(r)}"
 
       case {r["verdict"], r["band"]} do
         {"supports", "admitted"} ->
@@ -346,18 +346,32 @@ defmodule AshAcceptance.Verdict do
     Enum.reduce(results, {[], []}, fn r, {out, review} ->
       case {r["verdict"], r["band"]} do
         {"contradicts", "admitted"} ->
-          {out ++ ["an admitted contradiction in #{r["locale"]}: #{r["reason"]}"], review}
+          {out ++ ["an admitted contradiction in #{r["locale"]}#{asked(r)}: #{r["reason"]}"],
+           review}
 
         {"contradicts", _} ->
-          {out,
-           review ++
-             [
-               "a possible contradiction in #{r["locale"]}, for a person to decide: #{r["reason"]}"
-             ]}
+          {out, review ++ [possible_contradiction(r)]}
+
+        {"insufficient", _} ->
+          if AshAcceptance.Cascade.unanchored_contradiction?(r),
+            do: {out, review ++ [possible_contradiction(r)]},
+            else: {out, review}
 
         _none ->
           {out, review}
       end
     end)
   end
+
+  # A contradiction for a person: one not admitted, or one the model asserted without
+  # a usable citation (its reason says so).
+  defp possible_contradiction(r),
+    do:
+      "a possible contradiction in #{r["locale"]}#{asked(r)}, for a person to decide: " <>
+        "#{r["reason"]}"
+
+  # A stage-4 verdict the cascade had to ask again says so: the asks are in the
+  # result's `asks` and the ledger entry.
+  defp asked(%{"attempts" => n}) when is_integer(n) and n > 1, do: " (verdict after #{n} asks)"
+  defp asked(_result), do: ""
 end

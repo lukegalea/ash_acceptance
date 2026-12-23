@@ -3,9 +3,11 @@ defmodule AshAcceptance.Judge.Verdicter do
   Stage 4 (verdict): a written reason over the shortlist, figures included,
   citing only shortlisted atom ids. Also `AshAcceptance.Judge.Component`.
 
-  `verdict/2` gets the request (`AshAcceptance.Cascade.Prompts.verdict/2`):
+  `verdict/2` gets the request (`AshAcceptance.Cascade.Prompts.verdict/3`):
   the observation, and the shortlist `[%{id:, text:, image: binary | nil}]`
-  (a figure's image always with its transcription, never alone). An adapter
+  (a figure's image always with its transcription, never alone), and, when
+  the cascade asks a malformed answer again, `"rules"`: texts to put to the
+  model after the shortlist. An adapter
   constrains `cited_ids` to an enum of the shortlist's ids. It answers
   `%{verdict: "supports" | "contradicts" | "insufficient", reason: text,
   cited_ids: [id]}`. The compiler checks the citations again: one outside the

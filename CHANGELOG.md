@@ -15,35 +15,73 @@ First version.
   snapshot or of an attribute a side does not hold. Each snapshot is an atom (`state.before`,
   `state.after`, kind `:state`) that the facts cite; it is not shown to the prose judge. A run
   with no `state` writes no `state` key, so its JSON and digest are unchanged.
-- `AshAcceptance.Adapters.Vllm` takes `verdict_opts` (`max_tokens`, `extra`, `attempts`),
+- `AshAcceptance.Adapters.Vllm` takes `verdict_opts` (`max_tokens`, `extra`),
   passed to `OpenAICompatible.verdict/3`, so `config :ash_acceptance, :judge` can turn reasoning
   off for a verdicter served by an OpenAI-compatible router: `verdict_opts: [max_tokens: 1024,
   extra: %{"reasoning" => %{"effort" => "none"}}]`. Without it, a model that reasons by default
   (Claude over OpenRouter) spends the 600-token budget on its reasoning and the verdict stops
   `bad_response: the chat response has no message content`. Options that are not these, or not
-  a positive integer (`max_tokens`, `attempts`) or a map that encodes as JSON (`extra`), are
-  `invalid_config` at load. `OpenAICompatible.verdict_options/1` is the check. `Vllm.identity/1`
+  a positive integer (`max_tokens`) or a map that encodes as JSON (`extra`), are
+  `invalid_config` at load (`attempts` names the judge's `verdict_attempts`, below).
+  `OpenAICompatible.verdict_options/1` is the check. `Vllm.identity/1`
   records the effective options, every default spelled out
   (`OpenAICompatible.effective_verdict_options/1`), as JSON under `"verdict_opts"`, e.g.
-  `{"attempts":3,"extra":{},"max_tokens":600}` with none set: two configurations that ask
+  `{"extra":{},"max_tokens":600}` with none set: two configurations that ask
   differently record different `components` in `Judge.versions/1`, and a certification made
   under one does not pass the version check of a candidate compiled under the other. Every
   `Vllm` component, the decider too, now has this key, so its identity differs from before.
-- `OpenAICompatible.verdict/3` (the `Vllm` and `Splash` verdicter) asks again an answer that
-  says nothing: `supports` or `contradicts` citing no atom (before, recorded `insufficient: a
-  supports verdict that cites no atom`) or `insufficient` with a blank reason. The ask again
-  spells out the missing rule after the shortlist, up to `attempts` asks in all (3; `attempts:
-  1` asks once). Any other answer, and the last attempt's, is returned as given, so a model
-  that keeps answering nothing is still recorded `insufficient`. The asks share the judge's
-  `timeout_ms`.
-  The two rules are `AshAcceptance.Cascade.Prompts.verdict_rules/0` and are part of the verdict
-  prompt version, now `verdict-v2`: `Prompts.versions()["verdict"]` is the SHA-256 of the system
-  text, both rules and `verdict-v2`. The ledger's `prompt_version` of a verdict and the
-  `prompts` of `Judge.versions/1` change with it, so a certification made under `verdict-v1`
-  no longer matches a candidate compiled now (`it does not name the candidate's model, prompt
-  and band-table versions`): recompile and certify again. That is intended, a changed prompt
-  invalidates what was certified under the old one. Without `verdict_opts` the verdict request
-  body is the same as before, byte for byte; only an answer that says nothing is asked again.
+- The cascade asks a malformed stage-4 verdict again, for every verdicter (the package's
+  adapters and a host's own), up to the judge's `verdict_attempts` asks in all (3; 1 never asks
+  again; each ask is its own `Judge.call/3` with its own `timeout_ms`) (#49). Malformed, by
+  kind: `unparsable` (the verdicter answers `bad_response`, or a verdict outside
+  `Verdicter.verdicts/0` or lacking a field), `uncited` (a `supports` or `contradicts` citing no
+  atom), `outside_shortlist` (a citation of an id not in the shortlist), `blank_reason`,
+  `placeholder_reason` (the reason, trimmed of spaces, punctuation and case, is nothing or one
+  of `Cascade.placeholder_words/0`: `placeholder`, `reason`, `string`, `text`, `n/a`, ...: a
+  model echoing its schema, as a ceremony's `insufficient: placeholder` did) and
+  `short_reason` (a `supports` or `contradicts` shorter than the judge's
+  `verdict_min_reason`, 12 characters; a short `insufficient`, "None found.", is an answer).
+  The ask again carries the rules the answer broke in the request's `"rules"`
+  (`Prompts.verdict/3`), which `OpenAICompatible.verdict_body/3` spells out after the
+  shortlist. A well-formed answer is used as it is: an `insufficient` with a real reason is
+  never asked again. A verdict never improves across asks (`contradicts` over `insufficient`
+  over `supports`): an earlier `contradicts` citing shortlisted atoms is kept over a later
+  `supports` or `insufficient`, and an earlier `contradicts` citing nothing usable, or an
+  `insufficient` malformed for more than its reason, holds the result at `insufficient`; the
+  reason names the ask kept and the answer it was kept over. Still malformed at the last ask,
+  an `unparsable` answer stops the compile (`bad_response`, its detail naming the asks), a
+  `contradicts` citing shortlisted atoms stays `contradicts` (`contradiction asserted without
+  a usable reason (placeholder_reason) in 3 asks: "placeholder"`), and any other is
+  `insufficient`, even a `supports` citing atoms (`no usable reason in 3 asks
+  (placeholder_reason): "placeholder"`). A `contradicts` kept either way is banded `review`,
+  never admitted, so a person decides it. A contradiction the model asserted without a usable
+  citation (none, or one wholly or partly outside the shortlist), at the last ask or an earlier
+  one, settles to `insufficient` with `model_verdict` `contradicts`
+  (`Cascade.unanchored_contradiction?/1`) and a reason saying so (`contradiction asserted
+  without a usable citation ...`). Before, a contradiction search read such a result as none
+  found and the criterion could be `met`; now `Verdict` and `Review.items/1` make it a review
+  item and the criterion `review` (only for a result that records its `asks`: a candidate
+  compiled before keeps its verdicts and review items). On a judged observation it makes the
+  criterion `insufficient`, as before, with no review item. A reason of invisible format characters (a zero-width
+  space) is blank. Every ask is recorded: a stage-4 result (in
+  `candidate.json`) and its ledger entry (`ledger.jsonl`) carry `attempts` and `asks` (each
+  ask's `verdict`, `cited_ids`, `reason` and `malformed` kinds, in order), and a criterion's
+  reason that names a judged result or a contradiction (review, insufficient, not met) says
+  `(verdict after N asks)` when it took more than one; the packet shows those reasons, and the
+  asks themselves are in the ledger and the candidate (the packet does not read the ledger).
+  `verdict_attempts` and `verdict_min_reason` must be positive integers
+  (`invalid_config` at load) and are recorded in `Judge.versions/1`'s `settings`.
+  `OpenAICompatible.verdict/3` now asks once; its `attempts` option is gone (a host that set
+  `verdict_opts: [attempts: n]` sets `verdict_attempts: n` on the judge).
+  The four rules are `AshAcceptance.Cascade.Prompts.verdict_rules/0` (`cite`, `shortlist`,
+  `reason`, `json`) and are part of the verdict prompt version, now `verdict-v3`:
+  `Prompts.versions()["verdict"]` is the SHA-256 of the system text, the rules and
+  `verdict-v3`. The ledger's `prompt_version` of a verdict and the `prompts` of
+  `Judge.versions/1` change with it, so a certification made under an earlier version no longer
+  matches a candidate compiled now (`it does not name the candidate's model, prompt and
+  band-table versions`): recompile and certify again. That is intended, a changed prompt
+  invalidates what was certified under the old one. A first ask's request and body are the same
+  as before, byte for byte; only a malformed answer is asked again.
 - `untranslated :none, except: ["Coverage", "Notice"]` leaves the listed msgids (matched
   verbatim) out of what counts as untranslated, for that observation only: text a user wrote
   that happens to equal a catalog msgid, shown as it is. `except:` must be a non-empty list of

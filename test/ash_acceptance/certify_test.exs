@@ -143,10 +143,17 @@ defmodule AshAcceptance.CertifyTest do
                version: "bt-s",
                certified_by: "x",
                family: "stub",
+               min_confidence: 0.5,
                certified_at: "2999-01-01T00:00:00Z"
              }, "is later than now"},
-            {%AshAcceptance.Bands{version: "bt-s", certified_by: "x\ny", family: "stub"},
-             "must be one line"}
+            {%AshAcceptance.Bands{
+               version: "bt-s",
+               certified_by: "x\ny",
+               family: "stub",
+               min_confidence: 0.5
+             }, "must be one line"},
+            {%AshAcceptance.Bands{version: "bt-s", certified_by: "x", family: "stub"},
+             "must state the minimum verdict confidence"}
           ] do
         assert {:error, message} = certify(runs, out, bands: table)
         assert message =~ "the band table is not a certified table"
@@ -165,6 +172,7 @@ defmodule AshAcceptance.CertifyTest do
           "version" => "bt-1",
           "certified_by" => "qa",
           "family" => "stub",
+          "min_confidence" => 0.5,
           "certified_at" => "2026-12-18T10:00:00Z"
         })
       )

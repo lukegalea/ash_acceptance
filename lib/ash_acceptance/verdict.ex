@@ -337,7 +337,8 @@ defmodule AshAcceptance.Verdict do
 
         {verdict, _band} ->
           {out, unknown,
-           review ++ ["#{what}: #{verdict}, for a person to decide: #{r["reason"]}"]}
+           review ++
+             ["#{what}: #{verdict}, for a person to decide#{held_back(r)}: #{r["reason"]}"]}
       end
     end)
   end
@@ -367,8 +368,12 @@ defmodule AshAcceptance.Verdict do
   # a usable citation (its reason says so).
   defp possible_contradiction(r),
     do:
-      "a possible contradiction in #{r["locale"]}#{asked(r)}, for a person to decide: " <>
-        "#{r["reason"]}"
+      "a possible contradiction in #{r["locale"]}#{asked(r)}, for a person to decide" <>
+        "#{held_back(r)}: #{r["reason"]}"
+
+  # Why a certified table's minimum confidence held the verdict back, when it did.
+  defp held_back(%{"band_reason" => why}) when is_binary(why), do: " (#{why})"
+  defp held_back(_result), do: ""
 
   # A stage-4 verdict the cascade had to ask again says so: the asks are in the
   # result's `asks` and the ledger entry.

@@ -85,7 +85,8 @@ defmodule AshAcceptance.Certify do
       `band_table`, in place of any the judge configuration names. Under it
       a judged result the table admits is a fact; without one every judged
       result is `review`. A file (or a struct) that does not read, or is
-      not a certified table (no version, no certifier, no family, a value
+      not a certified table (no version, no certifier, no family, no
+      `min_confidence` or one that is not over 0 and at most 1, a value
       with control characters, a `certified_at` that is not an ISO8601 time
       or is later than `now`, a key the table does not have), refuses the
       compile; so does a `family` that is not the judge's decider and

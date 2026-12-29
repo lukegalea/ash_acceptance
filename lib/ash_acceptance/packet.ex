@@ -715,6 +715,7 @@ defmodule AshAcceptance.Packet do
           escape(by),
           if(table["certified_at"], do: [" at ", escape(table["certified_at"])], else: ""),
           if(table["family"], do: [" for model family ", escape(table["family"])], else: ""),
+          minimum(table),
           ". A judged result it admits is a fact; any other judged result is review.</p>"
         ]
 
@@ -733,6 +734,15 @@ defmodule AshAcceptance.Packet do
         ""
     end
   end
+
+  # A candidate compiled before the minimum was certified does not record one.
+  defp minimum(%{"min_confidence" => min}) when is_number(min),
+    do: ", at verdict confidence #{min} or more"
+
+  defp minimum(%{"min_confidence" => nil}),
+    do: "; it states no minimum verdict confidence, so it admits nothing"
+
+  defp minimum(_table), do: ""
 
   defp summary_text(summary) do
     Enum.map_join(

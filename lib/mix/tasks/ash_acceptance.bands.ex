@@ -1,12 +1,13 @@
 defmodule Mix.Tasks.AshAcceptance.Bands do
   @shortdoc "Writes a certified band table file"
   @moduledoc """
-  `mix ash_acceptance.bands --version V --by NAME --family F [--at ISO8601] --out FILE`
+  `mix ash_acceptance.bands --version V --by NAME --family F --min-confidence P [--at ISO8601] --out FILE`
 
   Writes into `--out` the band table a person certifies
   (`AshAcceptance.Bands`): its `version`, who certified it (`--by`, recorded
   as `certified_by`), the model family its certification measured
-  (`--family`), and optionally when (`--at`, recorded as `certified_at`) —
+  (`--family`), the least verdict confidence it admits at
+  (`--min-confidence`, recorded as `min_confidence`), and optionally when (`--at`, recorded as `certified_at`) —
   the file `mix ash_acceptance.certify --bands PATH` reads. Under a certified
   table, a judged result the table admits is a fact; without one, every
   judged result is `review`.
@@ -21,8 +22,12 @@ defmodule Mix.Tasks.AshAcceptance.Bands do
   (their identity `"model"`): `certify --bands` refuses a table certified for
   another family.
 
+  `--min-confidence` has no default and the package suggests none: it is the
+  number the certification measured, greater than 0 and at most 1. A verdict
+  below it, or with no confidence, goes to a person.
+
   A blank `--version`, `--by` or `--family`, a version or family with a
-  space, a value with a control character, and a `--at` that is not ISO8601
+  space, a value with a control character, a minimum out of range, and a `--at` that is not ISO8601
   or is later than now, each refuse with why, and nothing is written. The
   table is checked with the reader's own rules (`AshAcceptance.Bands.from_json/2`),
   so a file this task writes is one `certify --bands` reads.
@@ -32,15 +37,25 @@ defmodule Mix.Tasks.AshAcceptance.Bands do
 
   alias AshAcceptance.{Bands, Json}
 
-  @switches [version: :string, by: :string, family: :string, at: :string, out: :string]
+  @switches [
+    version: :string,
+    by: :string,
+    family: :string,
+    min_confidence: :float,
+    at: :string,
+    out: :string
+  ]
 
   @impl true
   def run(args) do
     case OptionParser.parse(args, strict: @switches) do
       {opts, [], []} ->
-        if Enum.all?([:version, :by, :family, :out], &is_binary(opts[&1])),
-          do: write(opts),
-          else: usage()
+        if Enum.all?(
+             [:version, :by, :family, :min_confidence, :out],
+             &Keyword.has_key?(opts, &1)
+           ),
+           do: write(opts),
+           else: usage()
 
       _ ->
         usage()
@@ -50,7 +65,8 @@ defmodule Mix.Tasks.AshAcceptance.Bands do
   defp usage,
     do:
       Mix.raise(
-        "usage: mix ash_acceptance.bands --version V --by NAME --family F [--at ISO8601] --out FILE"
+        "usage: mix ash_acceptance.bands --version V --by NAME --family F --min-confidence P " <>
+          "[--at ISO8601] --out FILE"
       )
 
   defp write(opts) do
@@ -59,6 +75,7 @@ defmodule Mix.Tasks.AshAcceptance.Bands do
         "version" => opts[:version],
         "certified_by" => opts[:by],
         "family" => opts[:family],
+        "min_confidence" => opts[:min_confidence],
         "certified_at" => opts[:at]
       }
       |> Map.reject(fn {_k, v} -> is_nil(v) end)
@@ -69,7 +86,8 @@ defmodule Mix.Tasks.AshAcceptance.Bands do
         write!(out, Json.encode!(Bands.to_json(table)))
 
         Mix.shell().info(
-          "ash_acceptance.bands: band table #{table.version} (family #{table.family}) " <>
+          "ash_acceptance.bands: band table #{table.version} (family #{table.family}, " <>
+            "minimum confidence #{table.min_confidence}) " <>
             "certified by #{table.certified_by}" <>
             if(table.certified_at, do: " at #{table.certified_at}", else: "") <>
             " into #{out}"

@@ -544,7 +544,7 @@ defmodule AshAcceptance.Certification do
       # A statement written before the certification was recorded has none; its
       # candidate cannot have one either.
       {get_in(c, ["versions", "bandTableCertification"]) != judge["band_table_certification"],
-       "it does not name who certified the candidate's band table"}
+       "it does not name who certified the candidate's band table, or what they certified"}
     ]
 
     manifests =

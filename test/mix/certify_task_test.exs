@@ -353,7 +353,8 @@ defmodule Mix.Tasks.AshAcceptanceCertifyTest do
             "version" => "bt-1",
             "certified_by" => "Hari (hsubramaniam)",
             "certified_at" => "2026-12-18T10:00:00Z",
-            "family" => "stub"
+            "family" => "stub",
+            "min_confidence" => 0.5
           },
           overrides
         )
@@ -387,7 +388,7 @@ defmodule Mix.Tasks.AshAcceptanceCertifyTest do
 
       assert output() =~
                "judged results banded under band table bt-1 certified by Hari (hsubramaniam) " <>
-                 "at 2026-12-18T10:00:00Z (family stub)"
+                 "at 2026-12-18T10:00:00Z (family stub), at verdict confidence 0.5 or more"
 
       # OFF-1/AC-3 is the judged observation: the stub's supports cites the
       # first shortlisted atom.
@@ -409,6 +410,25 @@ defmodule Mix.Tasks.AshAcceptanceCertifyTest do
       # Every verdict the ledger recorded carries the version it was admitted under.
       assert Enum.all?(ledger_verdicts(with_bands), &(&1["band_table_version"] == "bt-1"))
       assert Enum.all?(ledger_verdicts(without), &(&1["band_table_version"] == nil))
+    end
+
+    test "a configured table that states no minimum admits nothing, and the task says so",
+         %{runs: runs, out: out} do
+      RunDirs.write(runs, revoke("en"))
+      RunDirs.write(runs, revoke("fr"))
+      table = %AshAcceptance.Bands{version: "bt-1", certified_by: "qa", family: "stub"}
+
+      Application.put_env(
+        :ash_acceptance,
+        :judge,
+        StubJudge.config(settings: [band_table: table])
+      )
+
+      Mix.Task.rerun("ash_acceptance.certify", args(runs, out))
+      assert output() =~ "it states no minimum verdict confidence, so it admits nothing"
+      ac3 = criterion(out, "OFF-1/AC-3")
+      assert ac3["verdict"] == "review"
+      assert Enum.any?(ac3["reasons"], &(&1 =~ "states no usable minimum verdict confidence"))
     end
 
     test "stage 3 answering the opposite at 0.5 holds the verdict back, even under the table",
@@ -469,7 +489,8 @@ defmodule Mix.Tasks.AshAcceptanceCertifyTest do
       configured = %AshAcceptance.Bands{
         version: "bt-config",
         certified_by: "someone",
-        family: "stub"
+        family: "stub",
+        min_confidence: 0.5
       }
 
       Application.put_env(
@@ -497,6 +518,8 @@ defmodule Mix.Tasks.AshAcceptanceCertifyTest do
       cases = [
         {write_bands(root, Map.delete(table(), "certified_by")), "must name who certified it"},
         {write_bands(root, Map.delete(table(), "version")), "must name its version"},
+        {write_bands(root, Map.delete(table(), "min_confidence")),
+         "must state the minimum verdict confidence"},
         {write_bands(root, table(%{"certified_at" => future})), "is later than now"},
         {write_bands(root, table(%{"certified_at" => "18 Dec"})), "does not read as an ISO8601"},
         {write_bands(root, table(%{"admit_at" => "0.4"})), ~s(names "admit_at")},
@@ -566,6 +589,8 @@ defmodule Mix.Tasks.AshAcceptanceCertifyTest do
         "Hari (hsubramaniam)",
         "--family",
         "stub",
+        "--min-confidence",
+        "0.5",
         "--at",
         "2026-12-18T10:00:00Z",
         "--out",

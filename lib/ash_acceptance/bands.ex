@@ -10,14 +10,23 @@ defmodule AshAcceptance.Bands do
   person who certified it (`certified_by`); one that does not is no table.
 
   Under a certified table, a stage-4 verdict of `supports` or `contradicts`
-  that cites at least one shortlisted atom is `admitted`, unless stage 3
-  answered the opposite for a cited atom at 0.5 or more (then `review`). Stage
+  that cites at least one shortlisted atom, at a confidence of the table's
+  `min_confidence` or more, is `admitted`, unless stage 3 answered the
+  opposite for a cited atom at 0.5 or more (then `review`). Stage
   3 can only hold a verdict back, never admit one: its one other use is to drop
   an atom it found irrelevant (`drop_at`). The table's `family` names the
   model family its certification measured, and a compile under it refuses a
   judge whose decider or verdicter is another model
   (`judged_by_family/2`); this rule is provisional, for the
   person certifying the table to confirm.
+
+  `min_confidence` is part of what the person certifies, measured with the
+  rest of the table; the package has no default for it and suggests none. The
+  confidence it is compared with is the one the verdicter answers with its
+  verdict (`AshAcceptance.Judge.Verdicter`). A verdict below the minimum, or
+  whose confidence is missing or is not a number from 0 to 1, is `review`;
+  a table that states no usable minimum admits nothing. Each says why, in the
+  result's `band_reason` and the criterion's reasons.
 
   Else it is `review`. An admitted result carries the table's `version`
   (`band_table_version`), recorded on the decision in the ledger: admission
@@ -33,22 +42,25 @@ defmodule AshAcceptance.Bands do
   writes and `mix ash_acceptance.certify --bands PATH` reads (`load/2`):
 
       {"version": "bt-1", "certified_by": "Hari (hsubramaniam)",
-       "certified_at": "2026-12-18T15:00:00Z", "family": "anthropic/claude-haiku-5.5"}
+       "certified_at": "2026-12-18T15:00:00Z", "family": "anthropic/claude-haiku-5.5",
+       "min_confidence": P}
 
-  `version` and `family` are required, one word each; `certified_by` is
-  required, one line of text with no control character (free text: who may
-  certify is the calling flow's decision); `certified_at` is optional, an
-  ISO8601 time (`YYYY-MM-DDTHH:MM:SS` with `Z` or an offset) no later than
-  now. Any other
-  key, a key named twice, a value that is not text, and a file that does not
-  read each refuse: a file that is not exactly a certified table is no table
+  `min_confidence` is required: a number greater than 0 and at most 1 (`P`
+  above stands for the one the certification measured). `version` and
+  `family` are required, one word each; `certified_by` is required, one line
+  of text with no control character (free text: who may certify is the
+  calling flow's decision); `certified_at` is optional, an ISO8601 time
+  (`YYYY-MM-DDTHH:MM:SS` with `Z` or an offset) no later than now. Any other
+  key, a key named twice, any other value that is not text, and a file that
+  does not read each refuse: a file that is not exactly a certified table is no table
   at all, never a partial one. What a candidate records of the table it was
   compiled under is `record/1`.
   """
 
   alias AshAcceptance.{Gate, Json}
 
-  @keys ~w(version certified_by certified_at family)
+  @text_keys ~w(version certified_by certified_at family)
+  @keys @text_keys ++ ["min_confidence"]
   # One word: no whitespace, no control or format character (a zero-width
   # space is a format character).
   @token ~r/\A[^\s\p{Cc}\p{Cf}]+\z/u
@@ -58,13 +70,14 @@ defmodule AshAcceptance.Bands do
   @rfc3339 ~r/\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})\z/
 
   @enforce_keys [:version, :certified_by]
-  defstruct [:version, :certified_by, :certified_at, :family]
+  defstruct [:version, :certified_by, :certified_at, :family, :min_confidence]
 
   @type t :: %__MODULE__{
           version: String.t(),
           certified_by: String.t(),
           certified_at: String.t() | nil,
-          family: String.t() | nil
+          family: String.t() | nil,
+          min_confidence: number() | nil
         }
 
   @type band :: :admitted | :review | :insufficient
@@ -83,12 +96,16 @@ defmodule AshAcceptance.Bands do
   @doc """
   The band of a stage-4 `verdict` (`"supports"`, `"contradicts"` or
   `"insufficient"`) citing `cited`, given stage 3's `decisions` (atom id =>
-  `%{answer:, probabilities:}`): `{band, band_table_version}`.
+  `%{answer:, probabilities:}`): `{band, band_table_version, why}`. `why` says
+  why a certified table's minimum confidence held the verdict back, else `nil`.
+  `opts`: `confidence`, the verdict's own (without it a certified table admits
+  nothing), and `never_admit`.
   """
-  @spec band(String.t(), [String.t()], map(), t() | nil, keyword()) :: {band(), String.t() | nil}
+  @spec band(String.t(), [String.t()], map(), t() | nil, keyword()) ::
+          {band(), String.t() | nil, String.t() | nil}
   def band(verdict, cited, decisions, table, opts \\ [])
 
-  def band("insufficient", _cited, _decisions, _table, _opts), do: {:insufficient, nil}
+  def band("insufficient", _cited, _decisions, _table, _opts), do: {:insufficient, nil, nil}
 
   def band(verdict, cited, decisions, table, opts) when verdict in ["supports", "contradicts"] do
     opposite = if verdict == "supports", do: "contradicts", else: "supports"
@@ -101,11 +118,45 @@ defmodule AshAcceptance.Bands do
         end
       end)
 
-    if certified?(table) and not Keyword.get(opts, :never_admit, false) and cited != [] and
-         not disagree?,
-       do: {:admitted, table.version},
-       else: {:review, nil}
+    if certified?(table) and not Keyword.get(opts, :never_admit, false) and cited != [] do
+      # The confidence first, so its reason is given even when stage 3 disagrees too.
+      case too_weak(confidence(opts[:confidence]), minimum(table), table.version) do
+        nil when disagree? -> {:review, nil, nil}
+        nil -> {:admitted, table.version, nil}
+        why -> {:review, nil, why}
+      end
+    else
+      {:review, nil, nil}
+    end
   end
+
+  defp too_weak(_confidence, nil, version),
+    do:
+      "band table #{version} states no usable minimum verdict confidence, " <>
+        "so it admits nothing automatically"
+
+  defp too_weak(nil, minimum, version),
+    do:
+      "the model gave no usable confidence (a number from 0 to 1) with its verdict, " <>
+        "and band table #{version} needs at least #{minimum}"
+
+  defp too_weak(confidence, minimum, version) when confidence < minimum,
+    do:
+      "the model's confidence #{confidence} is below the minimum #{minimum} " <>
+        "of band table #{version}"
+
+  defp too_weak(_confidence, _minimum, _version), do: nil
+
+  @doc "`value` when it is a usable verdict confidence, a number from 0 to 1; else `nil`."
+  @spec confidence(term()) :: number() | nil
+  def confidence(value) when is_number(value) and value >= 0 and value <= 1, do: value
+  def confidence(_value), do: nil
+
+  # The minimum `table` states, `nil` when it is not one: greater than 0, since
+  # at 0 every verdict passes, and at most 1.
+  defp minimum(%{min_confidence: min}), do: if(minimum?(min), do: min)
+
+  defp minimum?(min), do: is_number(min) and min > 0 and min <= 1
 
   @doc """
   Loads a band table file (see the moduledoc). `opts`: `now`, the `DateTime`
@@ -158,7 +209,7 @@ defmodule AshAcceptance.Bands do
          "band table names #{Enum.map_join(Enum.sort(extra), ", ", &inspect/1)}; " <>
            "it may name only #{Enum.join(@keys, ", ")}"}
 
-      (bad = Enum.find(@keys, &(Map.has_key?(json, &1) and not is_binary(json[&1])))) != nil ->
+      (bad = Enum.find(@text_keys, &(Map.has_key?(json, &1) and not is_binary(json[&1])))) != nil ->
         {:error, "band table #{bad} must be text"}
 
       not Gate.written?(json["version"]) ->
@@ -169,6 +220,15 @@ defmodule AshAcceptance.Bands do
 
       not Gate.written?(json["family"]) ->
         {:error, "band table must name the model family its certification measured (family)"}
+
+      not Map.has_key?(json, "min_confidence") ->
+        {:error,
+         "band table must state the minimum verdict confidence it admits at (min_confidence)"}
+
+      not minimum?(json["min_confidence"]) ->
+        {:error,
+         "band table min_confidence #{inspect(json["min_confidence"], limit: 3, printable_limit: 40)} " <>
+           "must be a number greater than 0 and at most 1"}
 
       not Regex.match?(@token, json["version"]) ->
         {:error,
@@ -190,7 +250,8 @@ defmodule AshAcceptance.Bands do
              version: json["version"],
              certified_by: json["certified_by"],
              certified_at: json["certified_at"],
-             family: json["family"]
+             family: json["family"],
+             min_confidence: json["min_confidence"]
            }}
         end
     end
@@ -220,16 +281,18 @@ defmodule AshAcceptance.Bands do
 
   @doc """
   What a candidate records of `table`: its version, who certified it, when,
-  and for which model family — `nil` when it is not certified (no table).
+  for which model family and at which minimum verdict confidence (`nil` when it
+  states no usable one) — `nil` when it is not certified (no table).
   """
-  @spec record(t() | nil) :: %{String.t() => String.t() | nil} | nil
+  @spec record(t() | nil) :: %{String.t() => String.t() | number() | nil} | nil
   def record(table) do
     if certified?(table),
       do: %{
         "version" => table.version,
         "certified_by" => table.certified_by,
         "certified_at" => table.certified_at,
-        "family" => table.family
+        "family" => table.family,
+        "min_confidence" => minimum(table)
       }
   end
 
@@ -244,7 +307,8 @@ defmodule AshAcceptance.Bands do
         "version" => table.version,
         "certified_by" => table.certified_by,
         "certified_at" => table.certified_at,
-        "family" => table.family
+        "family" => table.family,
+        "min_confidence" => table.min_confidence
       }
       |> Map.reject(fn {_k, v} -> is_nil(v) end)
 

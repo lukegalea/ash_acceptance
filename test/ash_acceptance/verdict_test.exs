@@ -217,27 +217,31 @@ defmodule AshAcceptance.VerdictTest do
     }
 
     test "with no band table, a supports at 0.999 is review, with no version" do
-      assert Bands.band("supports", ["A1"], @decisions, nil) == {:review, nil}
+      assert Bands.band("supports", ["A1"], @decisions, nil) == {:review, nil, nil}
     end
 
     test "an uncertified table is no table" do
       assert Bands.band("supports", ["A1"], @decisions, %Bands{version: "1", certified_by: ""}) ==
-               {:review, nil}
+               {:review, nil, nil}
     end
 
     test "a certified table admits, and the admission carries its version" do
-      table = %Bands{version: "bt-1", certified_by: "qa lead"}
-      assert Bands.band("supports", ["A1"], @decisions, table) == {:admitted, "bt-1"}
+      table = %Bands{version: "bt-1", certified_by: "qa lead", min_confidence: 0.5}
 
-      assert Bands.band("supports", ["A1"], @decisions, table, never_admit: true) ==
-               {:review, nil}
+      assert Bands.band("supports", ["A1"], @decisions, table, confidence: 0.9) ==
+               {:admitted, "bt-1", nil}
 
-      assert Bands.band("supports", [], @decisions, table) == {:review, nil}
-      assert Bands.band("insufficient", ["A1"], @decisions, table) == {:insufficient, nil}
+      assert Bands.band("supports", ["A1"], @decisions, table, never_admit: true, confidence: 0.9) ==
+               {:review, nil, nil}
+
+      assert Bands.band("supports", [], @decisions, table, confidence: 0.9) == {:review, nil, nil}
+
+      assert Bands.band("insufficient", ["A1"], @decisions, table, confidence: 0.9) ==
+               {:insufficient, nil, nil}
     end
 
     test "stage 3 never admits: it can only hold a verdict back" do
-      table = %Bands{version: "bt-1", certified_by: "qa lead"}
+      table = %Bands{version: "bt-1", certified_by: "qa lead", min_confidence: 0.5}
 
       against = %{
         "A1" => %{
@@ -246,7 +250,8 @@ defmodule AshAcceptance.VerdictTest do
         }
       }
 
-      assert Bands.band("supports", ["A1"], against, table) == {:review, nil}
+      assert Bands.band("supports", ["A1"], against, table, confidence: 0.9) ==
+               {:review, nil, nil}
     end
   end
 end

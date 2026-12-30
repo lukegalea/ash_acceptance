@@ -33,6 +33,8 @@ defmodule Mix.Tasks.AshAcceptanceBandsTest do
         "Hari (hsubramaniam)",
         "--family",
         "anthropic/claude-haiku-5.5",
+        "--min-confidence",
+        "0.5",
         "--out",
         out
       ] ++ extra
@@ -41,13 +43,17 @@ defmodule Mix.Tasks.AshAcceptanceBandsTest do
     bands(args(out, ["--at", "2026-12-18T10:00:00Z"]))
 
     assert_received {:mix_shell, :info, [message]}
-    assert message =~ "band table bt-1 (family anthropic/claude-haiku-5.5) certified by Hari"
+
+    assert message =~
+             "band table bt-1 (family anthropic/claude-haiku-5.5, " <>
+               "minimum confidence 0.5) certified by Hari"
 
     assert Jason.decode!(File.read!(out)) == %{
              "version" => "bt-1",
              "certified_by" => "Hari (hsubramaniam)",
              "certified_at" => "2026-12-18T10:00:00Z",
-             "family" => "anthropic/claude-haiku-5.5"
+             "family" => "anthropic/claude-haiku-5.5",
+             "min_confidence" => 0.5
            }
 
     assert {:ok, table} = AshAcceptance.Bands.load(out)
@@ -56,10 +62,27 @@ defmodule Mix.Tasks.AshAcceptanceBandsTest do
 
   test "replaces the file: one file holds one table", %{out: out} do
     bands(args(out, ["--at", "2026-12-18T10:00:00Z"]))
-    bands(["--version", "bt-2", "--by", "QA", "--family", "f", "--out", out])
+
+    bands([
+      "--version",
+      "bt-2",
+      "--by",
+      "QA",
+      "--family",
+      "f",
+      "--min-confidence",
+      "1",
+      "--out",
+      out
+    ])
 
     assert Jason.decode!(File.read!(out)) ==
-             %{"version" => "bt-2", "certified_by" => "QA", "family" => "f"}
+             %{
+               "version" => "bt-2",
+               "certified_by" => "QA",
+               "family" => "f",
+               "min_confidence" => 1.0
+             }
   end
 
   test "a blank field or a bad or future --at refuses, and nothing is written", %{out: out} do
@@ -69,6 +92,8 @@ defmodule Mix.Tasks.AshAcceptanceBandsTest do
           {["--by", " "], "must name who certified it"},
           {["--version", ""], "must name its version"},
           {["--family", ""], "must name the model family"},
+          {["--min-confidence", "0"], "greater than 0 and at most 1"},
+          {["--min-confidence", "1.5"], "greater than 0 and at most 1"},
           {["--at", "today"], "does not read as an ISO8601"},
           {["--at", future], "is later than now"}
         ] do
@@ -86,6 +111,15 @@ defmodule Mix.Tasks.AshAcceptanceBandsTest do
 
     assert_raise Mix.Error, ~r/usage: mix ash_acceptance.bands/, fn ->
       bands(args(out) ++ ["extra"])
+    end
+
+    # The minimum confidence has no default: the person certifying states it.
+    assert_raise Mix.Error, ~r/usage: mix ash_acceptance.bands/, fn ->
+      bands(["--version", "bt-1", "--by", "qa", "--family", "f", "--out", out])
+    end
+
+    assert_raise Mix.Error, ~r/usage: mix ash_acceptance.bands/, fn ->
+      bands(args(out) ++ ["--min-confidence", "high"])
     end
 
     refute File.exists?(out)

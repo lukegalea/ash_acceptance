@@ -114,6 +114,12 @@
   without them: `certified_by` is what the signed candidate says admitted
   its judged results. `--family` is the model id the judge's decider and
   verdicter report; certify refuses a table certified for another family.
+  `--min-confidence` is the least verdict confidence the certification measured
+  as safe to admit: ask the person for it, never supply one. A verdict below it,
+  or with no confidence, goes to a person.
+- A verdicter of your own answers `confidence:` only when its instrument measures
+  one (a number from 0 to 1). Without it no certified table admits its verdicts;
+  never fill in a made-up number.
 - `AshAcceptance.Gate.check/2` reads a candidate only. Waive an `insufficient`
   criterion only with a written reason. `review`, `not_met` and `unreachable`
   cannot be waived.

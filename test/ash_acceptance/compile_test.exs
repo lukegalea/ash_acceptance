@@ -62,7 +62,7 @@ defmodule AshAcceptance.CompileTest do
   end
 
   test "the candidate carries verdicts, evidence digests, and model, prompt and band-table versions" do
-    table = %Bands{version: "bt-7", certified_by: "qa lead", family: "stub"}
+    table = %Bands{version: "bt-7", certified_by: "qa lead", family: "stub", min_confidence: 0.5}
 
     {:ok, candidate} =
       compile([revoke("en"), revoke("fr")], judge: judge(settings: [band_table: table]))
@@ -206,7 +206,7 @@ defmodule AshAcceptance.CompileTest do
 
   describe "a malformed verdict is asked again" do
     @real_reason "The people list shows Dana with the status Inactive."
-    @certified %Bands{version: "bt-1", certified_by: "qa", family: "stub"}
+    @certified %Bands{version: "bt-1", certified_by: "qa", family: "stub", min_confidence: 0.5}
 
     # A judge whose verdicter answers the canary correctly and `answer.(request)` to
     # every other request, and tells the test each request it got. `opts`: `decider:`
@@ -794,7 +794,12 @@ defmodule AshAcceptance.CompileTest do
     end
 
     test "even when every judged result is admitted" do
-      table = %Bands{version: "bt-1", certified_by: "qa lead", family: "stub"}
+      table = %Bands{
+        version: "bt-1",
+        certified_by: "qa lead",
+        family: "stub",
+        min_confidence: 0.5
+      }
 
       {:ok, candidate} =
         compile([revoke("fr"), browse("fr", ~s(- heading "People" [level=1]))],
@@ -812,11 +817,17 @@ defmodule AshAcceptance.CompileTest do
       verdict = fn atoms_ids ->
         fn %{"shortlist" => [first | _]} ->
           if first.text =~ "Actif",
-            do: %{verdict: "contradicts", reason: "dana is still active", cited_ids: [first.id]},
+            do: %{
+              verdict: "contradicts",
+              reason: "dana is still active",
+              cited_ids: [first.id],
+              confidence: 0.9
+            },
             else: %{
               verdict: "supports",
               reason: "ok",
-              cited_ids: Enum.take(atoms_ids, 0) ++ [first.id]
+              cited_ids: Enum.take(atoms_ids, 0) ++ [first.id],
+              confidence: 0.9
             }
         end
       end
@@ -835,7 +846,12 @@ defmodule AshAcceptance.CompileTest do
 
       assert ac1["verdict"] == "review"
 
-      table = %Bands{version: "bt-1", certified_by: "qa lead", family: "stub"}
+      table = %Bands{
+        version: "bt-1",
+        certified_by: "qa lead",
+        family: "stub",
+        min_confidence: 0.5
+      }
 
       {:ok, candidate} =
         compile([revoke("en"), revoke("fr")],
@@ -849,6 +865,36 @@ defmodule AshAcceptance.CompileTest do
 
       assert by_id(candidate)["OFF-1/AC-1"]["verdict"] == "not_met"
     end
+  end
+
+  test "a verdict below the band table's minimum confidence is review, and the reason and item say why" do
+    low = fn %{"shortlist" => [first | _]} ->
+      %{
+        verdict: "supports",
+        reason: "the list shows it",
+        cited_ids: [first.id],
+        confidence: 0.41
+      }
+    end
+
+    table = %Bands{version: "bt-1", certified_by: "qa", family: "stub", min_confidence: 0.5}
+
+    {:ok, candidate} =
+      compile([revoke("en"), revoke("fr")],
+        judge: judge(verdicter: [verdict: low], settings: [band_table: table])
+      )
+
+    ac3 = by_id(candidate)["OFF-1/AC-3"]
+    why = "the model's confidence 0.41 is below the minimum 0.5 of band table bt-1"
+    assert ac3["verdict"] == "review"
+    assert Enum.any?(ac3["reasons"], &(&1 =~ why))
+
+    assert %{"band_reason" => ^why, "confidence" => 0.41} =
+             item =
+             Enum.find(AshAcceptance.Review.items(candidate), &(&1["criterion"] == "OFF-1/AC-3"))
+
+    assert AshAcceptance.Review.intact?(item)
+    assert {:blocked, _} = Gate.check(candidate)
   end
 
   test "a support only on a retry is insufficient" do
@@ -873,7 +919,7 @@ defmodule AshAcceptance.CompileTest do
   end
 
   test "a prose criterion is review, never admitted, even under a certified band table" do
-    table = %Bands{version: "bt-1", certified_by: "qa lead", family: "stub"}
+    table = %Bands{version: "bt-1", certified_by: "qa lead", family: "stub", min_confidence: 0.5}
 
     prose = [
       %{
@@ -1067,7 +1113,12 @@ defmodule AshAcceptance.CompileTest do
 
       assert {:blocked, [%{"id" => "OFF-1/AC-3", "verdict" => "review"}]} = Gate.check(candidate)
 
-      table = %Bands{version: "bt-1", certified_by: "qa lead", family: "stub"}
+      table = %Bands{
+        version: "bt-1",
+        certified_by: "qa lead",
+        family: "stub",
+        min_confidence: 0.5
+      }
 
       {:ok, candidate} =
         compile([revoke("en"), revoke("fr")],

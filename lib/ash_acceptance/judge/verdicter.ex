@@ -10,7 +10,10 @@ defmodule AshAcceptance.Judge.Verdicter do
   model after the shortlist. An adapter
   constrains `cited_ids` to an enum of the shortlist's ids. It answers
   `%{verdict: "supports" | "contradicts" | "insufficient", reason: text,
-  cited_ids: [id]}`. The compiler checks the citations again: one outside the
+  cited_ids: [id]}`, and, when the instrument measures one, `confidence:`, a
+  number from 0 to 1: how sure it is of that verdict. A certified band table
+  admits no verdict without it (`AshAcceptance.Bands`), so an adapter that has
+  none leaves it out and never makes one up. The compiler checks the citations again: one outside the
   shortlist makes the observation insufficient, whatever the adapter did.
   """
 
@@ -21,6 +24,12 @@ defmodule AshAcceptance.Judge.Verdicter do
   def verdicts, do: @verdicts
 
   @callback verdict(AshAcceptance.Judge.Component.config(), request :: map()) ::
-              {:ok, %{verdict: String.t(), reason: String.t(), cited_ids: [String.t()]}}
+              {:ok,
+               %{
+                 required(:verdict) => String.t(),
+                 required(:reason) => String.t(),
+                 required(:cited_ids) => [String.t()],
+                 optional(:confidence) => number() | nil
+               }}
               | {:error, AshAcceptance.Judge.Component.error()}
 end

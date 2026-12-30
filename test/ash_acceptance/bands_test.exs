@@ -9,7 +9,13 @@ defmodule AshAcceptance.BandsTest do
 
   alias AshAcceptance.Bands
 
-  @table %Bands{version: "bt-1", certified_by: "Hari (hsubramaniam)", family: "stub"}
+  @table %Bands{
+    version: "bt-1",
+    certified_by: "Hari (hsubramaniam)",
+    family: "stub",
+    min_confidence: 0.5
+  }
+  @sure [confidence: 0.9]
   @now ~U[2026-12-18 12:00:00Z]
 
   defp decided(id, answer, p) do
@@ -27,14 +33,14 @@ defmodule AshAcceptance.BandsTest do
   describe "band/5" do
     test "with no table, a supports at 0.999 citing a shortlisted atom is review" do
       assert Bands.band("supports", ["A1"], decided("A1", "supports", 0.999), nil) ==
-               {:review, nil}
+               {:review, nil, nil}
     end
 
     test "a table that does not name who certified it is no table" do
       for by <- [nil, "", "   "] do
         table = %Bands{version: "bt-1", certified_by: by}
         refute Bands.certified?(table)
-        assert Bands.band("supports", ["A1"], %{}, table) == {:review, nil}
+        assert Bands.band("supports", ["A1"], %{}, table) == {:review, nil, nil}
         assert Bands.record(table) == nil
       end
 
@@ -42,37 +48,83 @@ defmodule AshAcceptance.BandsTest do
     end
 
     test "a certified table admits supports or contradicts citing a shortlisted atom, with its version" do
-      assert Bands.band("supports", ["A1"], decided("A1", "supports", 0.9), @table) ==
-               {:admitted, "bt-1"}
+      assert Bands.band("supports", ["A1"], decided("A1", "supports", 0.9), @table, @sure) ==
+               {:admitted, "bt-1", nil}
 
-      assert Bands.band("contradicts", ["A1"], decided("A1", "contradicts", 0.9), @table) ==
-               {:admitted, "bt-1"}
+      assert Bands.band("contradicts", ["A1"], decided("A1", "contradicts", 0.9), @table, @sure) ==
+               {:admitted, "bt-1", nil}
     end
 
     test "stage 3 answering the opposite at 0.5 or more for a cited atom holds the verdict back" do
-      assert Bands.band("supports", ["A1"], decided("A1", "contradicts", 0.5), @table) ==
-               {:review, nil}
+      assert Bands.band("supports", ["A1"], decided("A1", "contradicts", 0.5), @table, @sure) ==
+               {:review, nil, nil}
 
-      assert Bands.band("contradicts", ["A1"], decided("A1", "supports", 0.7), @table) ==
-               {:review, nil}
+      assert Bands.band("contradicts", ["A1"], decided("A1", "supports", 0.7), @table, @sure) ==
+               {:review, nil, nil}
 
       # Just under, it does not.
-      assert Bands.band("supports", ["A1"], decided("A1", "contradicts", 0.49), @table) ==
-               {:admitted, "bt-1"}
+      assert Bands.band("supports", ["A1"], decided("A1", "contradicts", 0.49), @table, @sure) ==
+               {:admitted, "bt-1", nil}
 
       # One disagreeing cited atom among agreeing ones is enough.
       decisions = Map.merge(decided("A1", "supports", 0.9), decided("A2", "contradicts", 0.6))
-      assert Bands.band("supports", ["A1", "A2"], decisions, @table) == {:review, nil}
+      assert Bands.band("supports", ["A1", "A2"], decisions, @table, @sure) == {:review, nil, nil}
     end
 
     test "no citation, never_admit and insufficient are never admitted" do
-      assert Bands.band("supports", [], %{}, @table) == {:review, nil}
+      assert Bands.band("supports", [], %{}, @table, @sure) == {:review, nil, nil}
 
       assert Bands.band("supports", ["A1"], decided("A1", "supports", 0.9), @table,
-               never_admit: true
-             ) == {:review, nil}
+               never_admit: true,
+               confidence: 0.9
+             ) == {:review, nil, nil}
 
-      assert Bands.band("insufficient", ["A1"], %{}, @table) == {:insufficient, nil}
+      assert Bands.band("insufficient", ["A1"], %{}, @table, @sure) == {:insufficient, nil, nil}
+    end
+  end
+
+  describe "the minimum verdict confidence" do
+    defp admit(table, opts), do: Bands.band("supports", ["A1"], %{}, table, opts)
+
+    test "a verdict at the minimum is admitted, one below it is a person's" do
+      assert admit(@table, confidence: 0.5) == {:admitted, "bt-1", nil}
+
+      assert admit(@table, confidence: 0.4999) ==
+               {:review, nil,
+                "the model's confidence 0.4999 is below the minimum 0.5 of band table bt-1"}
+
+      assert {:review, nil, _why} =
+               Bands.band("contradicts", ["A1"], %{}, @table, confidence: 0.4999)
+
+      assert admit(%{@table | min_confidence: 1}, confidence: 1.0) == {:admitted, "bt-1", nil}
+    end
+
+    test "a missing, nil, non-numeric or out-of-range confidence is a person's" do
+      for opts <- [
+            []
+            | Enum.map([nil, "0.99", :high, true, [0.9], -0.1, 1.01, 97], &[confidence: &1])
+          ] do
+        assert {:review, nil, why} = admit(@table, opts), inspect(opts)
+        assert why =~ "no usable confidence"
+        assert why =~ "band table bt-1"
+      end
+    end
+
+    test "a certified table that states no usable minimum admits nothing, at any confidence" do
+      for min <- [nil, "0.5", :low, true, 0, 0.0, -1, 1.01] do
+        table = %{@table | min_confidence: min}
+        assert Bands.certified?(table)
+        assert {:review, nil, why} = admit(table, confidence: 1.0), inspect(min)
+        assert why =~ "band table bt-1 states no usable minimum verdict confidence"
+        # What a candidate records says it stated none.
+        assert %{"min_confidence" => nil} = Bands.record(table)
+      end
+    end
+
+    test "with no certified table the confidence changes nothing" do
+      for opts <- [[], [confidence: 1.0], [confidence: 0.1]] do
+        assert admit(nil, opts) == {:review, nil, nil}
+      end
     end
   end
 
@@ -91,7 +143,8 @@ defmodule AshAcceptance.BandsTest do
         "version" => "bt-1",
         "certified_by" => "Hari (hsubramaniam)",
         "certified_at" => "2026-12-18T10:00:00Z",
-        "family" => "anthropic/claude-haiku-5.5"
+        "family" => "anthropic/claude-haiku-5.5",
+        "min_confidence" => 0.5
       }
 
     test "reads a certified table, and records exactly what it says", %{path: path} do
@@ -129,6 +182,13 @@ defmodule AshAcceptance.BandsTest do
         {Map.put(valid(), "certified_at", "0000-01-01T00:00:00Z"), "does not read as an ISO8601"},
         {Map.put(valid(), "certified_at", "2026-12-18 10:00:00Z"), "does not read as an ISO8601"},
         {Map.put(valid(), "certified_at", "2026-12-18T10:00:00"), "does not read as an ISO8601"},
+        {Map.delete(valid(), "min_confidence"), "must state the minimum verdict confidence"},
+        {Map.put(valid(), "min_confidence", nil), "greater than 0 and at most 1"},
+        {Map.put(valid(), "min_confidence", "0.5"), "greater than 0 and at most 1"},
+        {Map.put(valid(), "min_confidence", true), "greater than 0 and at most 1"},
+        {Map.put(valid(), "min_confidence", 0), "greater than 0 and at most 1"},
+        {Map.put(valid(), "min_confidence", -0.5), "greater than 0 and at most 1"},
+        {Map.put(valid(), "min_confidence", 50), "greater than 0 and at most 1"},
         {[valid()], "must be a JSON object"}
       ]
 

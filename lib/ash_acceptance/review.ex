@@ -129,6 +129,17 @@ defmodule AshAcceptance.Review do
       "evidence" => evidence
     }
 
+    # Only when a band table's minimum confidence held it back, so an item of a
+    # candidate without one keeps its digest.
+    body =
+      case r["band_reason"] do
+        nil ->
+          body
+
+        why ->
+          Map.merge(body, %{"band_reason" => why, "confidence" => r["confidence"]})
+      end
+
     body
     |> Map.put("id", item_id(c["id"], kind, r["observation"], r["locale"]))
     |> Map.put("digest", digest(body))

@@ -26,7 +26,7 @@ defmodule AshAcceptance.AgentRun.Judged do
   |---|---|
   | `met` | a certified band admitted the model's `supports` |
   | `not_met` | a certified band admitted the model's `contradicts` |
-  | `review` | the model answered, but no certified band admits it: a person decides |
+  | `review` | the model answered, but no certified band admits it (none is certified, or its confidence is under the table's minimum or missing): a person decides |
   | `insufficient` | no run, no atom to judge over, or the cascade found nothing it can cite |
 
   Unknown never passes: only an admitted `supports` is `met`. A component that
@@ -138,7 +138,7 @@ defmodule AshAcceptance.AgentRun.Judged do
     do:
       {"review",
        [
-         "no certified band admits the model's answer: a person decides",
+         "#{r["band_reason"] || "no certified band admits the model's answer"}: a person decides",
          "the model said #{r["model_verdict"] || r["verdict"]}: #{r["reason"]}"
        ]}
 

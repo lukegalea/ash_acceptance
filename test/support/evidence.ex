@@ -369,7 +369,14 @@ defmodule AshAcceptance.Test.StubJudge do
       case conf[:verdict] do
         nil ->
           [first | _] = request["shortlist"]
-          {:ok, %{verdict: "supports", reason: "the shortlist shows it", cited_ids: [first.id]}}
+
+          {:ok,
+           %{
+             verdict: "supports",
+             reason: "the shortlist shows it",
+             cited_ids: [first.id],
+             confidence: 0.9
+           }}
 
         fun ->
           case fun.(request) do

@@ -80,7 +80,8 @@ defmodule AshAcceptance.PacketTest do
       "version" => "bt-1",
       "certified_by" => "Hari <hsubramaniam>",
       "certified_at" => "2026-12-18T10:00:00Z",
-      "family" => "stub"
+      "family" => "stub",
+      "min_confidence" => 0.5
     }
 
     test "a certified table is named in the header and pinned by the manifest" do
@@ -88,10 +89,20 @@ defmodule AshAcceptance.PacketTest do
 
       assert packet.html =~
                "<strong>Band table bt-1</strong>, certified by Hari &lt;hsubramaniam&gt; " <>
-                 "at 2026-12-18T10:00:00Z for model family stub."
+                 "at 2026-12-18T10:00:00Z for model family stub, at verdict confidence 0.5 or more."
 
       assert packet.manifest["band_table"] == @table
       assert Packet.verify(packet) == :ok
+    end
+
+    test "a certified table that states no minimum confidence is said to admit nothing" do
+      packet =
+        packet_with_judge(%{
+          "band_table" => "bt-1",
+          "band_table_certification" => %{@table | "min_confidence" => nil}
+        })
+
+      assert packet.html =~ "it states no minimum verdict confidence, so it admits nothing"
     end
 
     test "with no certified table the header says every judged result is review" do

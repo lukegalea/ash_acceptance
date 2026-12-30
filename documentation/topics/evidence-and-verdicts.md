@@ -102,7 +102,9 @@ below; a check result never substitutes for a journey observation.
    criterion's reason naming a judged result or a contradiction says
    `(verdict after N asks)` when it took more than one.
    **Every judged result is `review`** until a person certifies a band table
-   (`AshAcceptance.Bands`). A prose criterion is always `review`.
+   (`AshAcceptance.Bands`); under one, a verdict whose confidence is below the
+   table's `min_confidence`, or missing, is still `review`. A prose criterion is
+   always `review`.
 4. **Verdict** (`AshAcceptance.Verdict`): `met`, `not_met`, `insufficient`,
    `review`, `attested`, `unreachable` or `retired`. `not_met` outranks
    `insufficient`, which outranks `review`, which outranks `met`. A

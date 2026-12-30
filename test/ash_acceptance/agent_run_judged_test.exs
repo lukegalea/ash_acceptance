@@ -23,7 +23,16 @@ defmodule AshAcceptance.AgentRunJudgedTest do
   end
 
   defp certified,
-    do: [settings: [band_table: %Bands{version: "bt-1", certified_by: "qa lead", family: "stub"}]]
+    do: [
+      settings: [
+        band_table: %Bands{
+          version: "bt-1",
+          certified_by: "qa lead",
+          family: "stub",
+          min_confidence: 0.5
+        }
+      ]
+    ]
 
   defp run(overrides \\ %{}) do
     %{
@@ -54,7 +63,12 @@ defmodule AshAcceptance.AgentRunJudgedTest do
 
   test "a certified band admits contradicts as not_met" do
     contradicts = fn %{"shortlist" => [first | _]} ->
-      %{verdict: "contradicts", reason: "the answer does not say how", cited_ids: [first.id]}
+      %{
+        verdict: "contradicts",
+        reason: "the answer does not say how",
+        cited_ids: [first.id],
+        confidence: 0.9
+      }
     end
 
     # Stage 3 must agree: a cited atom stage 3 called `supports` blocks admission.
@@ -70,6 +84,70 @@ defmodule AshAcceptance.AgentRunJudgedTest do
              )
 
     assert reason =~ "the answer does not say how"
+  end
+
+  # What the verdicter answers reaches the band table through the whole cascade.
+  defp said(answer) do
+    verdict = fn %{"shortlist" => [first | _]} ->
+      Map.merge(
+        %{verdict: "supports", reason: "the answer explains the change", cited_ids: [first.id]},
+        answer
+      )
+    end
+
+    {:ok, entry} =
+      Judged.verdict(judge(certified() ++ [verdicter: [verdict: verdict]]), @criterion, [run()])
+
+    [judged] = entry["judged"]
+    assert_received {:ledger, %{"answer_kind" => "verdict"} = recorded}
+    {entry, judged, recorded}
+  end
+
+  test "a verdict at the table's minimum confidence is admitted, and its confidence recorded" do
+    {entry, judged, recorded} = said(%{confidence: 0.5})
+    assert entry["verdict"] == "met"
+    assert %{"confidence" => 0.5, "asks" => [%{"confidence" => 0.5}]} = judged
+    refute Map.has_key?(judged, "band_reason")
+    assert %{"confidence" => 0.5, "band" => "admitted"} = recorded
+  end
+
+  test "a verdict below the table's minimum confidence goes to a person, saying so" do
+    for verdict <- ["supports", "contradicts"] do
+      {entry, judged, recorded} = said(%{verdict: verdict, confidence: 0.49})
+      assert %{"verdict" => "review", "reasons" => [why | _]} = entry
+      assert why =~ "confidence 0.49 is below the minimum 0.5 of band table bt-1"
+      assert why =~ "a person decides"
+      assert %{"band" => "review", "band_table_version" => nil, "confidence" => 0.49} = judged
+      assert %{"confidence" => 0.49, "band" => "review", "band_table_version" => nil} = recorded
+    end
+  end
+
+  test "a verdict with no usable confidence goes to a person, and none is recorded" do
+    for answer <- [%{} | Enum.map([nil, "0.99", :high, true, -0.1, 1.01, 97], &%{confidence: &1})] do
+      {entry, judged, recorded} = said(answer)
+      assert %{"verdict" => "review", "reasons" => [why | _]} = entry
+      assert why =~ "no usable confidence"
+      refute Map.has_key?(judged, "confidence")
+      assert recorded["confidence"] == nil
+    end
+  end
+
+  test "the confidence of a supports that did not settle is not recorded as the result's" do
+    # Two asks: a supports citing nothing settles to insufficient.
+    {entry, judged, recorded} = said(%{cited_ids: [], confidence: 0.99})
+    assert entry["verdict"] == "insufficient"
+    refute Map.has_key?(judged, "confidence")
+    assert recorded["confidence"] == nil
+    assert Enum.all?(recorded["asks"], &(&1["confidence"] == 0.99))
+  end
+
+  test "a configured table that states no minimum admits nothing" do
+    table = %Bands{version: "bt-1", certified_by: "qa lead", family: "stub"}
+
+    assert {:ok, %{"verdict" => "review", "reasons" => [why | _]}} =
+             Judged.verdict(judge(settings: [band_table: table]), @criterion, [run()])
+
+    assert why =~ "band table bt-1 states no usable minimum verdict confidence"
   end
 
   test "a citation outside the shortlist never passes" do

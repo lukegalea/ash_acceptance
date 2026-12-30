@@ -3,6 +3,17 @@
 ## 0.1.0 (unreleased)
 
 First version.
+- A certified band table states the minimum verdict confidence it admits at, `min_confidence`
+  (a number greater than 0 and at most 1; `mix ash_acceptance.bands --min-confidence P`,
+  required, with no default). A `supports` or `contradicts` below it, or whose confidence is
+  missing or not a number from 0 to 1, is `review`, and the criterion's reasons and the review
+  item say why; before, a certified table admitted a verdict at any confidence. A table file
+  without a minimum refuses; a configured `%Bands{}` without one admits nothing. The minimum is
+  recorded with the table (`band_table_certification`), so it is in the candidate's digest and
+  the signed statement. `AshAcceptance.Judge.Verdicter` may answer `confidence:`, recorded on
+  the result, its asks and the ledger entry; `AshAcceptance.Adapters.Vllm` answers none, so its
+  verdicts always go to a person. `AshAcceptance.Bands.band/5` takes `confidence:` and answers
+  `{band, version, why}`. With no certified table, banding is unchanged.
 - Agent runs record the state around their step: `AshAcceptance.AgentRun`'s `state`, the
   host's `before` and `after` snapshots, each a map of a record's source key to its attributes
   (`AgentRun.Records.from_records/4` takes `state:`). Three deterministic observations compare

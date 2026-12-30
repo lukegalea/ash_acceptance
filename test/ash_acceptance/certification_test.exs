@@ -171,7 +171,13 @@ defmodule AshAcceptance.CertificationTest do
     end
 
     test "under a certified band table the admitted result is no item" do
-      table = %Bands{version: "bt-1", certified_by: "qa lead", family: "stub"}
+      table = %Bands{
+        version: "bt-1",
+        certified_by: "qa lead",
+        family: "stub",
+        min_confidence: 0.5
+      }
+
       c = compile([revoke("en"), revoke("fr")], judge: judge(settings: [band_table: table]))
       assert Review.items(c) == []
     end
@@ -579,7 +585,12 @@ defmodule AshAcceptance.CertificationTest do
           end),
         model:
           put_in(c, ["versions", "judge", "components", "decider", "model"], "another-model"),
-        band_table: put_in(c, ["versions", "judge", "band_table"], "bt-forged")
+        band_table: put_in(c, ["versions", "judge", "band_table"], "bt-forged"),
+        min_confidence:
+          put_in(c, ["versions", "judge", "band_table_certification"], %{
+            "version" => "bt-1",
+            "min_confidence" => 0.1
+          })
       }
 
       for {what, changed} <- changes do
@@ -666,7 +677,8 @@ defmodule AshAcceptance.CertificationTest do
         version: "bt-9",
         certified_by: "Hari (hsubramaniam)",
         certified_at: "2026-12-18T10:00:00Z",
-        family: "stub"
+        family: "stub",
+        min_confidence: 0.5
       }
 
       c =
@@ -684,7 +696,8 @@ defmodule AshAcceptance.CertificationTest do
                "version" => "bt-9",
                "certified_by" => "Hari (hsubramaniam)",
                "certified_at" => "2026-12-18T10:00:00Z",
-               "family" => "stub"
+               "family" => "stub",
+               "min_confidence" => 0.5
              }
 
       assert :ok = Certification.verify_statement(s, cert)
@@ -700,6 +713,18 @@ defmodule AshAcceptance.CertificationTest do
                 "certified_by"
               ],
               "someone else"
+            ),
+            # The minimum confidence is part of what was signed.
+            put_in(
+              s,
+              [
+                "predicate",
+                "certification",
+                "versions",
+                "bandTableCertification",
+                "min_confidence"
+              ],
+              0.4
             ),
             update_in(
               s,

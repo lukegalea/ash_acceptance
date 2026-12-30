@@ -137,12 +137,18 @@ defmodule Mix.Tasks.AshAcceptance.Certify do
       %{"version" => version, "certified_by" => by} = t ->
         "judged results banded under band table #{version} certified by #{by}" <>
           if(t["certified_at"], do: " at #{t["certified_at"]}", else: "") <>
-          if(t["family"], do: " (family #{t["family"]})", else: "")
+          if(t["family"], do: " (family #{t["family"]})", else: "") <> minimum(t)
 
       nil ->
         "no certified band table: every judged result is review"
     end
   end
+
+  defp minimum(%{"min_confidence" => min}) when is_number(min),
+    do: ", at verdict confidence #{min} or more"
+
+  defp minimum(_table),
+    do: "; it states no minimum verdict confidence, so it admits nothing"
 
   defp verdicts(summary) do
     order = Verdict.verdicts()

@@ -47,12 +47,14 @@ candidate's JSON data and the rows the host passes in.
 
 A judged result is `review` until a person certifies a band table
 (`AshAcceptance.Bands`): then a stage-4 `supports` or `contradicts` citing a
-shortlisted atom is admitted as a fact, unless stage 3 answered the opposite
-for a cited atom at 0.5 or more. A prose criterion's results stay `review`
+shortlisted atom, at a confidence of the table's `min_confidence` or more, is
+admitted as a fact, unless stage 3 answered the opposite for a cited atom at
+0.5 or more. A verdict below the minimum, or whose confidence is missing or is
+not a number from 0 to 1, goes to a person, and its reason says so. A prose criterion's results stay `review`
 under any table. The person who certifies it writes the table as a file:
 
 ```
-mix ash_acceptance.bands --version V --by NAME --family F [--at ISO8601] --out FILE
+mix ash_acceptance.bands --version V --by NAME --family F --min-confidence P [--at ISO8601] --out FILE
 ```
 
 and a certifying run names it:
@@ -61,8 +63,15 @@ and a certifying run names it:
 mix ash_acceptance.certify RUNS_DIR ... --bands FILE
 ```
 
-The file is exactly `{"version", "certified_by", "certified_at", "family"}`
-(`certified_at` optional). `version` and `family` are one word each,
+The file is exactly
+`{"version", "certified_by", "certified_at", "family", "min_confidence"}`
+(`certified_at` optional). `min_confidence` is a number greater than 0 and at
+most 1. It comes from the certification: the package has no default and suggests
+none, a file without one refuses, and a configured `%Bands{}` without one admits
+nothing. The confidence it is compared with is the one the verdicter answers
+(`AshAcceptance.Judge.Verdicter`). The package's own
+`AshAcceptance.Adapters.Vllm` answers none, so under it every judged result
+stays `review`, whatever the table. `version` and `family` are one word each,
 `certified_by` one line of text with no control character, `certified_at` an
 ISO8601 time (`YYYY-MM-DDTHH:MM:SS` with `Z` or an offset) no later than now.
 `family` is the model id the judge's decider and verdicter report as their
@@ -78,7 +87,9 @@ The candidate records the table under `versions` → `judge` →
 `band_table_certification` (each admitted decision in the ledger carries its
 `band_table_version`), and the statement of a signed certification names it
 (`bandTableCertification`), so what was signed says whose table admitted the
-judged results. Like `--by` on an attestation, `certified_by` is free text:
+judged results, and at which minimum confidence. A table changed after that
+(its minimum too) makes another candidate, which the signatures and the
+statement do not cover. Like `--by` on an attestation, `certified_by` is free text:
 who may certify a table is decided by the flow that produces the file.
 
 ## Ceremony packet and tamper evidence

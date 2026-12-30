@@ -13,7 +13,11 @@ defmodule AshAcceptance.Cascade do
 
   Every stage-3 decision and the stage-4 verdict is written to the ledger
   (`AshAcceptance.Ledger`) before it is used. The verdict is banded
-  (`AshAcceptance.Bands`): with no certified band table, it is `review`.
+  (`AshAcceptance.Bands`): with no certified band table, it is `review`. The
+  confidence the verdicter answered with it is what a certified table's
+  `min_confidence` is compared with; a result (and its asks) carries it as
+  `confidence`, and `band_reason` says why that minimum held a verdict back.
+  Neither key is there when there is nothing to say.
 
   A citation outside the shortlist, or a `supports` / `contradicts` citing
   nothing, that the model still gives at its last ask makes the result
@@ -340,28 +344,37 @@ defmodule AshAcceptance.Cascade do
       settled = settle(asks, ids)
       decided = Map.new(decisions, fn {id, d} -> {id, d} end)
 
-      {band, table_version} =
+      # The confidence is of the verdict the model gave: a result that settled to
+      # another verdict has none.
+      confidence = if settled.verdict == settled.model_verdict, do: settled.confidence
+
+      {band, table_version, band_reason} =
         Bands.band(settled.verdict, settled.cited, decided, judge.band_table,
+          confidence: confidence,
           never_admit: (ctx[:never_admit] || false) or settled.flagged
         )
 
-      result = %{
-        "verdict" => settled.verdict,
-        "model_verdict" => settled.model_verdict,
-        "reason" => settled.reason,
-        "cited" => settled.cited,
-        "citation_error" => settled.citation_error,
-        "shortlist" => ids,
-        "band" => Atom.to_string(band),
-        "band_table_version" => table_version,
-        "attempts" => length(asks),
-        "asks" => asks
-      }
+      result =
+        %{
+          "verdict" => settled.verdict,
+          "model_verdict" => settled.model_verdict,
+          "reason" => settled.reason,
+          "cited" => settled.cited,
+          "citation_error" => settled.citation_error,
+          "shortlist" => ids,
+          "band" => Atom.to_string(band),
+          "band_table_version" => table_version,
+          "attempts" => length(asks),
+          "asks" => asks
+        }
+        |> put_present("confidence", confidence)
+        |> put_present("band_reason", band_reason)
 
       entry =
         judge
         |> entry(query, ctx, "verdict", shortlist, %{
           "value" => settled.verdict,
+          "confidence" => confidence,
           "reason" => settled.reason,
           "cited_ids" => settled.cited,
           "band" => Atom.to_string(band),
@@ -374,6 +387,9 @@ defmodule AshAcceptance.Cascade do
       with :ok <- record(judge, entry), do: {:ok, Map.merge(base, result)}
     end
   end
+
+  defp put_present(map, _key, nil), do: map
+  defp put_present(map, key, value), do: Map.put(map, key, value)
 
   # Asks the verdicter, and asks a malformed answer again with the rules it broke
   # spelled out, up to the judge's `verdict_attempts` asks in all. `{:ok, asks}`:
@@ -397,6 +413,7 @@ defmodule AshAcceptance.Cascade do
             "reason" => a.reason,
             "malformed" => malformed(a, ids, judge.verdict_min_reason)
           }
+          |> put_present("confidence", Bands.confidence(a[:confidence]))
 
         {:error, %Stop{reason: :bad_response, detail: detail}} ->
           %{
@@ -479,6 +496,7 @@ defmodule AshAcceptance.Cascade do
       model_verdict: a["verdict"],
       reason: a["reason"],
       cited: a["cited_ids"],
+      confidence: a["confidence"],
       citation_error: nil,
       flagged: false
     }
@@ -557,6 +575,7 @@ defmodule AshAcceptance.Cascade do
           model_verdict: "contradicts",
           reason: "contradiction #{said}#{why}, #{kept}",
           cited: a["cited_ids"],
+          confidence: a["confidence"],
           citation_error: nil,
           flagged: true
         }
@@ -567,6 +586,7 @@ defmodule AshAcceptance.Cascade do
           model_verdict: "contradicts",
           reason: "contradiction asserted without a usable citation: #{said}#{why}, #{kept}",
           cited: [],
+          confidence: nil,
           citation_error: nil,
           flagged: true
         }
@@ -577,6 +597,7 @@ defmodule AshAcceptance.Cascade do
           model_verdict: a["verdict"],
           reason: "#{said}#{why}, #{kept}",
           cited: [],
+          confidence: nil,
           citation_error: nil,
           flagged: true
         }

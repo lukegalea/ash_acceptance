@@ -20,6 +20,8 @@ defmodule AshAcceptance.Ledger do
     * `band` (`"admitted"`, `"review"`, `"dropped"`, `"kept"`,
       `"insufficient"`), `band_table_version` (set only when a certified band
       table admitted it), `run_ids`, `tree`;
+    * `confidence`: a decision's is its answer's probability; a verdict's is the
+      one the verdicter answered (`nil` when it gave none);
     * a verdict only: `attempts` (how many times the verdicter was asked) and
       `asks`, every ask in order: `%{"verdict", "cited_ids", "reason",
       "malformed"}` (`malformed` its kinds, `[]` when well-formed; an

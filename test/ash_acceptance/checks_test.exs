@@ -59,7 +59,7 @@ defmodule AshAcceptance.ChecksTest do
       struct!(ExUnit.Test,
         name: :"test the host test",
         tags: %{file: Path.expand("test/check_test.exs"), ac: "CHECK-1/AC-1"},
-        state: {:passed, 123}
+        state: nil
       )
 
     assert ExUnitFormatter.test_result(test, "unit") == %{

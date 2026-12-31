@@ -69,6 +69,8 @@ defmodule AshAcceptance.ExUnitFormatter do
 
   defp relative(_file), do: nil
 
+  # ExUnit gives a test that passed the state `nil`.
+  defp status(nil), do: "passed"
   defp status({:failed, _}), do: "failed"
   defp status({:passed, _}), do: "passed"
   defp status(:passed), do: "passed"

@@ -3,6 +3,16 @@
 ## 0.1.0 (unreleased)
 
 First version.
+- Fixed: `AshAcceptance.ExUnitFormatter` wrote every passing test as `skipped` (ExUnit's state
+  for a test that passed is `nil`), so a `check:` criterion read from its file was
+  `insufficient` and never `met`. A passing test is now `passed`; a failed, skipped, excluded or
+  never-run one is recorded as before.
+- An agent-run criterion can name one ExUnit test: the observation `exunit` (`suite`, and
+  `test` as `file::test name` or `ac`, the test's tag) reads the `results` of the run's `test`
+  checks, the envelope `AshAcceptance.ExUnitFormatter` writes, with `AshAcceptance.Checks`'s own
+  matching. A failed match is `out`; a skipped one, none at all, results that cannot be read, or
+  a check that exited non-zero with no failed test in its results is `unknown`. Existing
+  observations read as before, and a check with no `results` keeps its digest.
 - A certified band table states the minimum verdict confidence it admits at, `min_confidence`
   (a number greater than 0 and at most 1; `mix ash_acceptance.bands --min-confidence P`,
   required, with no default). A `supports` or `contradicts` below it, or whose confidence is

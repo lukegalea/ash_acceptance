@@ -151,11 +151,25 @@ in it is deterministic (`AshAcceptance.AgentRun.Observe`):
 |---|---|
 | `tool_called`, `tool_not_called`, `args_match`, `prohibited_effect`, `approval_requested`, `calls_accepted`, `surface`, `proposal` | the calls the model made and the effects it requested |
 | `max_steps`, `within_budget`, `schema_valid`, `output_matches`, `facts`, `cites` | the run and its answer |
-| `compile`, `test`, `probe` | code checks the host ran on the result, outside the agent's tools, recorded on the run |
+| `compile`, `test`, `exunit`, `probe` | code checks the host ran on the result, outside the agent's tools, recorded on the run |
 | `locator`, `footprint` | the answer's text, and the files it changed |
 | `state_unchanged`, `state_count_delta`, `state_transition` | the records around the run's step, as the host read them before and after it (`state`) |
 
 A field the run did not record is `unknown`, never `in` or `out`.
+
+`test` reads a whole test run. `exunit` reads one test of it, by name or by its
+`ac` tag, from the `test` check's `results`: the envelope
+`AshAcceptance.ExUnitFormatter` writes. A test that was skipped, or that no
+result names, is `unknown`.
+
+```elixir
+{:ok, results} = AshAcceptance.Checks.load(path)
+
+"checks" => [%{"id" => "suite", "kind" => "test", "exit" => 0, "results" => results}]
+
+%{"type" => "exunit", "suite" => "unit", "test" => "test/export_test.exs::writes a header"}
+%{"type" => "exunit", "suite" => "unit", "ac" => "EXP-1/AC-2"}
+```
 
 The state kinds compare two snapshots the host records on the run, each a map
 of a record's key (its source key, as the host names it) to its attributes. A

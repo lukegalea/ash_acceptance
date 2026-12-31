@@ -25,6 +25,7 @@ defmodule AshAcceptance.AgentRun.Observe do
   | `process_transition` | not measured yet: always `unknown` | |
   | `compile` | the compile check exited 0, with at most `max_warnings` warnings (default 0, when counted) | `check`, `attested` |
   | `test` | the test check exited 0, with no failure and at least `min_tests` tests | `check`, `min_tests`, `attested` |
+  | `exunit` | the named ExUnit test passed: the one `file::test name` of `test`, or every one tagged `ac` | `suite`, `test` or `ac`, `check`, `attested` |
   | `probe` | the probe exited `exit` (default 0), its output including `output_includes` | `check`, `exit`, `output_includes`, `attested` |
   | `locator` | its answer includes every `expected` text, or matches `matches` | `expected` or `matches` |
   | `footprint` | every changed path is under `within`, none under `never`, at most `max_files` | `within`, `never`, `max_files` |
@@ -52,6 +53,19 @@ defmodule AshAcceptance.AgentRun.Observe do
   `:ci_jobs` and attests every check with `Attestation.of/3`. A host that needs
   a docs-lint job not to attest a `test` check reads its runs through a mission
   producer, not an observation.
+
+  ## One ExUnit test
+
+  `test` reads a whole test run; `exunit` reads one test in it. It reads the
+  `results` of the run's `test` checks: the envelope
+  `AshAcceptance.ExUnitFormatter` writes, matched by `AshAcceptance.Checks`, so
+  a mission's criterion and a declared `check:` match a test the same way. It
+  names its `suite` and exactly one of `test` (`"test/a_test.exs::adds"`) and
+  `ac` (the test's `ac` tag). A matching test that failed is `out`. It is
+  `unknown` when no recorded result matches, when a matching test was skipped,
+  when the results cannot be read, and when the check exited non-zero with no
+  failed test among its results: the test run broke for a reason they do not
+  show. Another test's failure does not decide this one.
 
   Path patterns are globs: `*` within a segment, `**` across segments.
 
@@ -93,15 +107,16 @@ defmodule AshAcceptance.AgentRun.Observe do
   alias AshAcceptance.AgentRun
   alias AshAcceptance.AgentRun.Atoms
   alias AshAcceptance.AgentRun.Attestation
+  alias AshAcceptance.Checks
   alias AshAcceptance.Evidence.Fact
 
   @vocabulary ~w(tool_called tool_not_called args_match prohibited_effect approval_requested
                  max_steps within_budget schema_valid output_matches facts cites surface
                  proposal calls_accepted process_transition
-                 compile test probe locator footprint
+                 compile test exunit probe locator footprint
                  state_unchanged state_count_delta state_transition)
 
-  @code ~w(compile test probe locator footprint)
+  @code ~w(compile test exunit probe locator footprint)
   @needs_target ~w(tool_not_called args_match prohibited_effect approval_requested)
   @cite ~r/\[\[\s*([^\[\]]+?)\s*\]\]/u
   @state_atoms ["state.before", "state.after"]
@@ -127,7 +142,7 @@ defmodule AshAcceptance.AgentRun.Observe do
       true ->
         [
           (type in @needs_target and blank?(o["target"])) && "#{type} needs a target",
-          (type in ~w(compile test probe) and
+          (type in ~w(compile test exunit probe) and
              not (is_nil(o["attested"]) or is_boolean(o["attested"]))) &&
             "attested must be true or false",
           missing(type, o)
@@ -162,6 +177,31 @@ defmodule AshAcceptance.AgentRun.Observe do
     do:
       not (is_nil(o["min_tests"]) or (is_integer(o["min_tests"]) and o["min_tests"] >= 0)) &&
         "min_tests must be a non-negative integer"
+
+  defp missing("exunit", o) do
+    named = Enum.reject([o["test"], o["ac"]], &is_nil/1)
+
+    cond do
+      not text?(o["suite"]) ->
+        "exunit needs its suite"
+
+      not match?([_], named) or not Enum.all?(named, &text?/1) ->
+        "exunit needs a test (file::test name) or an ac tag (one of them)"
+
+      is_binary(o["test"]) and
+          not match?(
+            [<<_, _::binary>>, <<_, _::binary>>],
+            String.split(o["test"], "::", parts: 2)
+          ) ->
+        "exunit's test must be file::test name"
+
+      not is_nil(o["check"]) and not text?(o["check"]) ->
+        "exunit's check must be a check's id"
+
+      true ->
+        nil
+    end
+  end
 
   defp missing("locator", o) do
     cond do
@@ -207,6 +247,8 @@ defmodule AshAcceptance.AgentRun.Observe do
   end
 
   defp missing(_type, _o), do: nil
+
+  defp text?(value), do: is_binary(value) and value != ""
 
   defp selectors?(keys),
     do: is_list(keys) and keys != [] and Enum.all?(keys, &(is_binary(&1) and &1 != ""))
@@ -452,16 +494,30 @@ defmodule AshAcceptance.AgentRun.Observe do
         {:unknown, "no #{kind} check#{if o["check"], do: " #{o["check"]}"} was recorded", ["run"]}
 
       checks ->
-        results = Enum.map(checks, &attested(o, run, &1, check(kind, o, &1)))
+        checks |> Enum.map(&attested(o, run, &1, check(kind, o, &1))) |> every()
+    end
+  end
 
-        case Enum.find(results, &(elem(&1, 0) == :out)) ||
-               Enum.find(results, &(elem(&1, 0) == :unknown)) do
-          nil ->
-            {:in, Enum.map_join(results, "; ", &elem(&1, 1)),
-             Enum.flat_map(results, &elem(&1, 2))}
+  defp measure("exunit", o, run) do
+    claim = "the ExUnit test #{o["test"] || "tagged #{o["ac"]}"} (#{o["suite"]})"
 
-          {p, reason, keys} ->
-            {p, reason, keys}
+    case checks(run, "test", o["check"]) do
+      :unrecorded ->
+        unrecorded("checks", "#{claim} passed")
+
+      checks ->
+        # Without `check`, a test check that kept no results says nothing here;
+        # one whose results do not hold the test is read only when none does.
+        reads =
+          for c <- checks, c["results"] != nil, do: {c, exunit(o, c)}
+
+        case Enum.reject(reads, fn {_c, {_p, why, _k}} -> why == :no_match end) do
+          [] ->
+            {:unknown, "no recorded result matches #{claim}",
+             ["run" | Enum.map(checks, &"check.#{&1["id"]}")]}
+
+          read ->
+            read |> Enum.map(fn {c, result} -> attested(o, run, c, result) end) |> every()
         end
     end
   end
@@ -532,6 +588,52 @@ defmodule AshAcceptance.AgentRun.Observe do
     case snapshots(run) do
       {:ok, before, after_step} -> state(type, o, before, after_step)
       {:unknown, reason} -> {:unknown, reason, state_keys(run)}
+    end
+  end
+
+  # One result of several: all of them hold, or the first that does not.
+  defp every(results) do
+    case Enum.find(results, &(elem(&1, 0) == :out)) ||
+           Enum.find(results, &(elem(&1, 0) == :unknown)) do
+      nil ->
+        {:in, Enum.map_join(results, "; ", &elem(&1, 1)), Enum.flat_map(results, &elem(&1, 2))}
+
+      result ->
+        result
+    end
+  end
+
+  # What check `c`'s results say of the test `o` names. The matching is
+  # `Checks`'s own. `:none` is no id a result can hold, so a test named by
+  # `test` is matched by nothing else.
+  defp exunit(o, c) do
+    key = ["check." <> c["id"]]
+
+    with {:ok, %{"checks" => results}} <- Checks.normalize(c["results"]),
+         %{"checks" => [_ | _]} = found <-
+           Checks.verdict(
+             %{"id" => o["ac"] || :none, "check" => Map.take(o, ["suite", "test"])},
+             results
+           ) do
+      why = "test check #{c["id"]}: #{Enum.join(found["reasons"], "; ")}"
+
+      cond do
+        found["verdict"] == "not_met" ->
+          {:out, why, key}
+
+        found["verdict"] != "met" ->
+          {:unknown, why, key}
+
+        c["exit"] != 0 and not Enum.any?(results, &(&1["status"] == "failed")) ->
+          {:unknown,
+           "test check #{c["id"]} exited #{c["exit"]}, and no test in its results failed", key}
+
+        true ->
+          {:in, why, key}
+      end
+    else
+      {:error, reason} -> {:unknown, "test check #{c["id"]}'s results: #{reason}", key}
+      %{"checks" => []} -> {:unknown, :no_match, key}
     end
   end
 

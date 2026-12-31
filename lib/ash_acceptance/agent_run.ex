@@ -31,7 +31,7 @@ defmodule AshAcceptance.AgentRun do
   | `invocations` | every effectful call it requested: `target`, `args`, `approval_mode`, `status` |
   | `records` | the records it wrote: `resource`, `id`, `action` |
   | `refs` | the references its tools returned (what an answer may cite) |
-  | `checks` | code checks a host ran on its result, outside the agent's tools: `id`, `kind` (`compile`, `test`, `probe`), `command`, `exit`, `output`, `counts`, and its attestation: `ci` (the CI job that ran it, as `AshJourneys.CiJob` records one) and `environment` (`test`, `staging` or `operated`) (`AshAcceptance.AgentRun.Attestation`) |
+  | `checks` | code checks a host ran on its result, outside the agent's tools: `id`, `kind` (`compile`, `test`, `probe`), `command`, `exit`, `output`, `counts`, `results` (a `test` check's per-test results: the envelope `AshAcceptance.ExUnitFormatter` writes, read with `AshAcceptance.Checks.load/1`), and its attestation: `ci` (the CI job that ran it, as `AshJourneys.CiJob` records one) and `environment` (`test`, `staging` or `operated`) (`AshAcceptance.AgentRun.Attestation`) |
   | `changes` | the files it changed: `path`, `op` |
   | `state` | the records around the run's step, as the host read them before and after it: `%{"before" => snapshot, "after" => snapshot}`, a snapshot being a map of each record's key (its source key, as the host names it) to its attributes (`AshAcceptance.AgentRun.Observe`'s `state_*` kinds) |
 

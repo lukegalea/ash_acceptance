@@ -147,6 +147,10 @@
   claims there were none. Run code checks (`compile`, `test`, `probe`) outside
   the agent's tools and record their results on the run; never let the agent
   report its own check results.
+- When one committed test decides an agent-run criterion, observe it with
+  `exunit` (`suite`, and `test` or `ac`), and record that test run's envelope as
+  the `test` check's `results`. Write it to a new path for each run: a file left
+  by an earlier run is not evidence of this one.
 - To evidence what an agent's step did to records, record the `state` before
   and after it on the run, keyed by the records' source keys, and observe it
   with `state_unchanged`, `state_count_delta` or `state_transition`. Leave a

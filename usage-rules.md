@@ -69,7 +69,8 @@
 - A prose criterion a person checked is attested, not waived: pass the
   attestation in `attestations:` with the criterion's `version` and
   `AshAcceptance.Compile.wording_hash/1` of its wording, computed when the
-  person attests. Never recompute the hash from the current wording to keep an
+  person attests. `mix ash_acceptance.attest CRITERION_ID --by NAME --out FILE` writes
+  that entry with both filled in, for `mix ash_acceptance.certify --attestations FILE`. Never recompute the hash from the current wording to keep an
   old attestation alive after the wording changed.
 - Run `mix ash_acceptance.plan --check`, `mix ash_acceptance.lock --check` and
   `mix ash_acceptance.export --sdlc --check` in CI. `unreachable` and `partial`
@@ -137,8 +138,12 @@
   `packet.html` is the primary review surface; the PDF is read-back-verified by
   ash_paper. A candidate run or figure with a missing/mismatched digest refuses
   the packet.
-- Anchor signed statements and packet digests with `AshAcceptance.Chain`; verify
-  the chain before release, commit its head through protected Git history, and
+- Anchor signed statements and packet digests with `AshAcceptance.Chain`
+  (`mix ash_acceptance.chain --append PATH --statement FILE --packet FILE`). It does
+  not check who signed: verify the statement with
+  `AshAcceptance.Certification.verify_statement/3` first. Verify the chain before
+  release with `mix ash_acceptance.chain --verify PATH --packet FILE` (without
+  `--packet` an empty chain passes), commit its head through protected Git history, and
   attest the packet artifact with GitHub's artifact attestation. The chain is
   tamper-evident, not self-authenticating: an unanchored head can be replaced.
 - Read agent runs into `AshAcceptance.AgentRun` through a host module

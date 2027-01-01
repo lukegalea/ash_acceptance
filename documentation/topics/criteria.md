@@ -83,7 +83,7 @@ end
 
 Observations: `rows` (a table's rows, of a fixture, how many), `cell` (a fixture's
 cell `equals`, `includes` or `matches`), `text` (a row's or the screen's text
-`includes`, `includes_all`, `excludes`), `untranslated :none` (`except: [msgid]` leaves
+`includes`, `includes_all`, `excludes`; every list given must hold), `untranslated :none` (`except: [msgid]` leaves
 out user-authored data shown verbatim; see below), `lands_on`,
 `record` (a fixture's attributes), `request` (the browser sent a request; optional
 `within:` bounds its captured duration), `served` (the backend handled the request;

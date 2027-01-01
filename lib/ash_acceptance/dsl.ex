@@ -94,7 +94,8 @@ defmodule AshAcceptance.Dsl do
           :text,
           """
           Text, as a reader hears it: of a fixture's row (`row: {table, fixture}`), or
-          else of the whole screen.
+          else of the whole screen. Every list given (`includes`, `includes_all`,
+          `excludes`) must hold.
           """,
           ~S|text row: {"people", "dana"}, includes: [t("Inactive")]|,
           [],

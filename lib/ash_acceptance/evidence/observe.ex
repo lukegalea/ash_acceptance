@@ -59,7 +59,8 @@ defmodule AshAcceptance.Evidence.Observe do
       or the block of the one row holding every value the world identifies the
       fixture by (none or two such rows: `unknown`). `includes` and
       `includes_all` need every value given (a list-valued fixture attribute is
-      each of its values); `excludes` needs none.
+      each of its values); `excludes` needs none. Every list given is checked:
+      one that fails is `out`, and `in` needs all of them to hold.
     * `untranslated :none`: no string a reader hears on the step's surface (its
       accessibility text and its figures') is a msgid that would be untranslated
       in the run's locale (`AshAcceptance.Evidence.Catalog.untranslated/2`). In
@@ -440,32 +441,12 @@ defmodule AshAcceptance.Evidence.Observe do
 
   defp evaluate(%{"type" => "text"} = o, s, env) do
     with {:ok, text, atoms} <- text_of(o["row"], s, env) do
-      cond do
-        Map.has_key?(o, "excludes") ->
-          with {:ok, values} <- expected_list(o["excludes"], s, env, atoms) do
-            case Enum.filter(values, &A11y.contains?(text, &1)) do
-              [] -> {:in, "the text shows none of #{inspect(values)}", atoms}
-              found -> {:out, "the text shows #{inspect(found)}", atoms}
-            end
-          end
+      results =
+        for list <- ~w(includes includes_all excludes), values = o[list] do
+          text_list(list, values, text, s, env, atoms)
+        end
 
-        true ->
-          wanted =
-            (o["includes"] && {"includes", o["includes"]}) || {"includes_all", o["includes_all"]}
-
-          case wanted do
-            {_, nil} ->
-              {:unknown, "the text observation compares with nothing", atoms}
-
-            {_, value} ->
-              with {:ok, values} <- expected_list(value, s, env, atoms) do
-                case Enum.reject(values, &A11y.contains?(text, &1)) do
-                  [] -> {:in, "the text shows every one of #{inspect(values)}", atoms}
-                  missing -> {:out, "the text does not show #{inspect(missing)}", atoms}
-                end
-              end
-          end
-      end
+      every_list(results, atoms)
     end
     |> unknown_or()
   end
@@ -705,6 +686,42 @@ defmodule AshAcceptance.Evidence.Observe do
        do: true
 
   defp served_by_span?(_request), do: false
+
+  # One list of a `text` observation against the text.
+  defp text_list(list, values, text, s, env, atoms) do
+    with {:ok, values} <- expected_list(values, s, env, atoms) do
+      shown? = &A11y.contains?(text, &1)
+
+      case list do
+        "excludes" ->
+          case Enum.filter(values, shown?) do
+            [] -> {:in, "the text shows none of #{inspect(values)}", atoms}
+            found -> {:out, "the text shows #{inspect(found)}", atoms}
+          end
+
+        _includes ->
+          case Enum.reject(values, shown?) do
+            [] -> {:in, "the text shows every one of #{inspect(values)}", atoms}
+            missing -> {:out, "the text does not show #{inspect(missing)}", atoms}
+          end
+      end
+    end
+  end
+
+  # Every list given must hold. One that fails is `out` whatever the others say;
+  # one that cannot be resolved leaves the rest `unknown`, never `in`.
+  defp every_list([], atoms),
+    do: {:unknown, "the text observation compares with nothing", atoms}
+
+  defp every_list(results, atoms) do
+    reasons = fn partition -> for {^partition, reason, _} <- results, do: reason end
+
+    cond do
+      (out = reasons.(:out)) != [] -> {:out, Enum.join(out, "; "), atoms}
+      unresolved = Enum.find(results, &(elem(&1, 0) == :unknown)) -> unresolved
+      true -> {:in, Enum.join(reasons.(:in), "; "), atoms}
+    end
+  end
 
   defp unknown_or({:unknown, reason}), do: {:unknown, reason, []}
   defp unknown_or({:unknown, reason, atoms}), do: {:unknown, reason, atoms}

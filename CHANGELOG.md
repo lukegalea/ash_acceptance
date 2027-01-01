@@ -3,6 +3,11 @@
 ## 0.1.0 (unreleased)
 
 First version.
+- Fixed: a `text` observation with `excludes` checked only that list, so a criterion was `met`
+  over a screen showing none of its `includes` or `includes_all` values; and `includes` hid
+  `includes_all`. Every list given is now checked: one that fails is `out`, and `in` needs all of
+  them. No declaration or hash changes; a criterion that combines lists can now compile to
+  another verdict.
 - Fixed: `AshAcceptance.ExUnitFormatter` wrote every passing test as `skipped` (ExUnit's state
   for a test that passed is `nil`), so a `check:` criterion read from its file was
   `insufficient` and never `met`. A passing test is now `passed`; a failed, skipped, excluded or

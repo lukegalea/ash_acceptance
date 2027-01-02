@@ -686,16 +686,36 @@ defmodule AshAcceptance.AgentRun.Observe do
 
     cond do
       c["exit"] != want ->
-        {:out, "probe #{c["id"]} exited #{c["exit"]}, expected #{want}", key}
+        {:out, "probe #{c["id"]} exited #{c["exit"]}, expected #{want}" <> probe_output(c), key}
 
       is_binary(includes) and not is_binary(c["output"]) ->
         {:unknown, "probe #{c["id"]} recorded no output", key}
 
       is_binary(includes) and not String.contains?(c["output"], includes) ->
-        {:out, "probe #{c["id"]}'s output does not include #{inspect(includes)}", key}
+        {:out,
+         "probe #{c["id"]}'s output does not include #{inspect(includes)}" <> probe_output(c),
+         key}
 
       true ->
         {:in, "probe #{c["id"]} exited #{want}", key}
+    end
+  end
+
+  # A failed probe's reason carries the tail of what it printed, bounded: the repair
+  # turn is built from reasons, and "exited 1" alone does not say what went wrong.
+  @probe_output_chars 400
+
+  defp probe_output(c) do
+    with out when is_binary(out) <- c["output"],
+         out = String.trim(out),
+         true <- out != "" do
+      if String.length(out) <= @probe_output_chars do
+        ": " <> out
+      else
+        ": …" <> String.slice(out, -@probe_output_chars, @probe_output_chars)
+      end
+    else
+      _ -> ""
     end
   end
 

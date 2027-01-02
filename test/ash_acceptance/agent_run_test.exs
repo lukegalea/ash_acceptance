@@ -438,6 +438,59 @@ defmodule AshAcceptance.AgentRunTest do
       assert f.atoms == [Atoms.id(run(), "check.suite")]
     end
 
+    test "a failed probe's reason names the tail of what it printed, bounded" do
+      failed =
+        run(%{
+          "checks" => [
+            %{
+              "id" => "health",
+              "kind" => "probe",
+              "exit" => 1,
+              "output" => "curl: (7) Failed to connect to localhost port 4000\n"
+            }
+          ]
+        })
+
+      f = fact(%{type: "probe"}, failed)
+      assert f.partition == :out
+      assert f.reason =~ "exited 1, expected 0"
+      assert f.reason =~ "Failed to connect"
+
+      long =
+        run(%{
+          "checks" => [
+            %{
+              "id" => "health",
+              "kind" => "probe",
+              "exit" => 1,
+              "output" => String.duplicate("a", 2000) <> "TAIL"
+            }
+          ]
+        })
+
+      g = fact(%{type: "probe"}, long)
+      assert g.partition == :out
+      assert g.reason =~ "TAIL"
+      refute g.reason =~ String.duplicate("a", 500)
+
+      missing =
+        run(%{
+          "checks" => [
+            %{
+              "id" => "health",
+              "kind" => "probe",
+              "exit" => 0,
+              "output" => "still warming up"
+            }
+          ]
+        })
+
+      h = fact(%{type: "probe", output_includes: "ready"}, missing)
+      assert h.partition == :out
+      assert h.reason =~ "does not include"
+      assert h.reason =~ "still warming up"
+    end
+
     test "code: locator and footprint" do
       assert part(%{type: "locator", expected: "BILLING"}) == :in
       assert part(%{type: "locator", expected: ["billing", "kb-7"]}) == :in

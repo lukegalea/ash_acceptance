@@ -9,7 +9,7 @@ defmodule AshAcceptance.AdaptersTest do
 
   import AshAcceptance.Test.Evidence
 
-  alias AshAcceptance.Adapters.{Http, OpenAICompatible, Splash, Vllm, Voyage}
+  alias AshAcceptance.Adapters.{ChatCompletions, Http, OpenAICompatible, Splash, Vllm, Voyage}
   alias AshAcceptance.{Compile, Judge}
   alias AshAcceptance.Cascade.Prompts
   alias AshAcceptance.Judge.Stop
@@ -489,6 +489,100 @@ defmodule AshAcceptance.AdaptersTest do
                "Answer as JSON: reason, cited_ids, verdict.",
                rules[:reason]
              ]
+    end
+  end
+
+  describe "chat completions" do
+    test "reads the stated confidence as the option's probability and the rest split evenly" do
+      response = %{
+        "choices" => [%{"message" => %{"content" => ~s({"answer":"contradicts","confidence":0.8})}}]
+      }
+
+      assert {:ok, %{answer: "contradicts", probabilities: p}} =
+               ChatCompletions.parse_decision(response, ~w(supports contradicts irrelevant))
+
+      assert_in_delta Enum.sum(Map.values(p)), 1.0, 1.0e-9
+      assert_in_delta p["contradicts"], 0.8, 1.0e-9
+      assert_in_delta p["supports"], 0.1, 1.0e-9
+
+      assert {:error, {:bad_response, _}} =
+               ChatCompletions.parse_decision(
+                 %{"choices" => [%{"message" => %{"content" => ~s({"answer":"maybe","confidence":1})}}]},
+                 ~w(supports contradicts irrelevant)
+               )
+
+      assert {:error, {:bad_response, _}} =
+               ChatCompletions.parse_decision(%{"choices" => []}, ~w(supports))
+    end
+
+    test "asks with a json-schema answer, the criterion first and the atom last" do
+      content = ~s({"answer":"contradicts","confidence":0.7})
+
+      {:ok, conf} =
+        ChatCompletions.configure(
+          base_url: "http://chat.test/v1",
+          model: "m",
+          http: http(fn _ -> ok(%{"choices" => [%{"message" => %{"content" => content}}]}) end)
+        )
+
+      assert {:ok, [%{answer: "contradicts"}]} =
+               ChatCompletions.decide(conf, Prompts.decision("Given a, when b, then c."), [
+                 %{id: "A1", text: "EVIDENCE TEXT"}
+               ])
+
+      r = received()
+      assert r.url == "http://chat.test/v1/chat/completions"
+
+      assert %{
+               "temperature" => 0,
+               "response_format" => %{
+                 "type" => "json_schema",
+                 "json_schema" => %{
+                   "name" => "decision",
+                   "schema" => %{
+                     "properties" => %{
+                       "answer" => %{"enum" => ["supports", "contradicts", "irrelevant"]},
+                       "confidence" => %{"type" => "number"}
+                     }
+                   }
+                 }
+               }
+             } = r.json
+
+      [_system, %{"content" => user}] = r.json["messages"]
+      assert String.starts_with?(user, "Criterion: Given a, when b, then c.")
+      assert String.ends_with?(user, ~s({"id":"A1","text":"EVIDENCE TEXT"}))
+    end
+
+    test "verdict_opts reach the verdict body, and an unset base URL names the variable" do
+      answer = %{"verdict" => "supports", "reason" => "the heading", "cited_ids" => ["A1"]}
+
+      reply = fn _ ->
+        ok(%{"choices" => [%{"message" => %{"content" => Jason.encode!(answer)}}]})
+      end
+
+      request =
+        Prompts.verdict("The list is titled People.", [%{id: "A1", text: "t", image: nil}])
+
+      {:ok, conf} =
+        ChatCompletions.configure(
+          base_url: "http://chat.test/v1",
+          model: "m",
+          http: http(reply),
+          verdict_opts: [max_tokens: 1024, extra: %{"reasoning" => %{"effort" => "none"}}]
+        )
+
+      assert {:ok, %{verdict: "supports", cited_ids: ["A1"]}} =
+               ChatCompletions.verdict(conf, request)
+
+      r = received()
+      assert r.json["max_tokens"] == 1024
+      assert r.json["reasoning"] == %{"effort" => "none"}
+
+      assert {:error, {:not_configured, detail}} =
+               ChatCompletions.configure(base_url_env: "AA_TEST_JUDGE_URL", model: "m")
+
+      assert detail =~ "AA_TEST_JUDGE_URL"
     end
   end
 

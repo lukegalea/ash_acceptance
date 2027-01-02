@@ -155,6 +155,9 @@ defmodule AshAcceptance.Judge do
        {:invalid_config, "#{inspect(module)}.configure/1 raised #{inspect(e.__struct__)}"}}
   end
 
+  defp stop(stage, reason, detail) when not (is_binary(detail) or is_nil(detail)),
+    do: stop(stage, reason, "its detail is #{type(detail)}, not text")
+
   defp stop(stage, reason, detail) do
     if reason in Stop.reasons(),
       do: Stop.new(stage, reason, detail),
@@ -273,7 +276,7 @@ defmodule AshAcceptance.Judge do
         {:ok, value}
 
       {:ok, {:returned, {:error, {reason, detail}}}} when is_atom(reason) ->
-        {:error, stop(stage, reason, detail && to_string(detail))}
+        {:error, stop(stage, reason, detail)}
 
       {:ok, {:returned, {:error, %Stop{} = stop}}} ->
         {:error, stop}

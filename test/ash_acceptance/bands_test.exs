@@ -226,7 +226,10 @@ defmodule AshAcceptance.BandsTest do
 
   describe "judged_by_family/2" do
     defp identities(decider, verdicter),
-      do: %{decider: %{"model" => decider}, verdicter: %{"model" => verdicter}}
+      do: %{
+        decider: %{"model" => decider, "adapter" => "Stub"},
+        verdicter: %{"model" => verdicter, "adapter" => "Stub"}
+      }
 
     test "a table admits only the family its certification measured" do
       assert Bands.judged_by_family(@table, identities("stub", "stub")) == :ok

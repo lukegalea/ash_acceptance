@@ -26,7 +26,7 @@ defmodule AshAcceptance.AgentRunJudgedTest do
       for name <- Judge.components(), into: %{} do
         {module, conf} = Judge.component(judge, name)
         {:ok, identity} = module.identity(conf)
-        {name, identity}
+        {name, Map.put(identity, "adapter", inspect(module))}
       end
 
     %{judge | identities: identities}
@@ -173,7 +173,8 @@ defmodule AshAcceptance.AgentRunJudgedTest do
         for identities <- [
               %{},
               Map.delete(judge.identities, :decider),
-              Map.delete(judge.identities, :verdicter)
+              Map.delete(judge.identities, :verdicter),
+              update_in(judge.identities, [:verdicter], &Map.delete(&1, "adapter"))
             ],
             table <- [judge.band_table, %{table | family: nil, instrument: nil}] do
           unread = %{judge | identities: identities, band_table: table}
@@ -181,7 +182,7 @@ defmodule AshAcceptance.AgentRunJudgedTest do
           assert {:ok, %{"verdict" => "review", "reasons" => [why | _]} = entry} =
                    Judged.verdict(unread, @criterion, [run()])
 
-          assert why =~ "was not read, so the judge is not ready"
+          assert why =~ "was not read by Judge.ready/1, so the judge is not ready"
           assert [%{"band" => "review", "band_table_version" => nil}] = entry["judged"]
         end
       end
@@ -316,13 +317,54 @@ defmodule AshAcceptance.AgentRunJudgedTest do
           {fn -> exit(text) end, "exit of text or bytes"},
           {fn -> raise text end, "RuntimeError"},
           {fn -> [text] end, "answered a list"},
-          {fn -> {:error, text} end, "answered a tuple"}
+          {fn -> {:error, text} end, "answered a tuple"},
+          {fn -> {:error, {:timeout, {:no, text}}} end, "its detail is a tuple, not text"},
+          {fn -> {:error, {:unknown, %{text => 1}}} end, "unknown: its detail is a map, not text"}
         ] do
       assert {:error, %Judge.Stop{stage: :decider, detail: detail}} =
                Judge.call(judge(), :decider, fun)
 
       assert detail =~ type
       refute detail =~ "EVIDENCE"
+    end
+  end
+
+  test "a process that exits is a stop that does not say with what" do
+    Process.flag(:trap_exit, true)
+
+    assert {:error, %Judge.Stop{reason: :raised, detail: "its process exited"}} =
+             Judge.call(judge(), :decider, fn -> Process.exit(self(), :kill) end)
+  end
+
+  test "an identity that is not a map is named by its type" do
+    defmodule TextIdentity do
+      def configure(opts), do: {:ok, opts}
+      def identity(_conf), do: {:ok, "EVIDENCE TEXT"}
+    end
+
+    {:ok, judge} = Judge.load(StubJudge.config() |> Keyword.put(:embedder, {TextIdentity, []}))
+
+    assert {:error, %Judge.Stop{stage: :embedder, reason: :bad_response, detail: detail}} =
+             Judge.ready(judge)
+
+    assert detail == "identity answered text or bytes, not a map"
+  end
+
+  test "a ledger's error is named by its type, never quoted" do
+    defmodule LeakyLedger do
+      def configure(opts), do: {:ok, opts}
+      def record(conf, entry), do: conf[:answer].(entry)
+    end
+
+    for {answer, detail} <- [
+          {&{:error, &1}, "answered an error: a map"},
+          {&{:error, inspect(&1)}, "answered an error: text or bytes"},
+          {& &1, "answered a map, not :ok"}
+        ] do
+      judge = %{judge() | ledger: {LeakyLedger, %{config: [answer: answer]}}}
+
+      assert {:error, %Judge.Stop{stage: :ledger, reason: :record_failed, detail: ^detail}} =
+               Judged.verdict(judge, @criterion, [run()])
     end
   end
 

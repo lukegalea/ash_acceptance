@@ -181,6 +181,47 @@ defmodule AshAcceptance.AdaptersTest do
       end
     end
 
+    test "no more decisions run at once than the configured concurrency" do
+      test = self()
+
+      http = fn _ ->
+        send(test, {:asked, self()})
+        receive do: (:answer -> {:error, :closed})
+      end
+
+      candidates = for n <- 1..5, do: %{id: "A#{n}", text: "t"}
+
+      for adapter <- [Splash, Vllm, ChatCompletions] do
+        {:ok, conf} =
+          adapter.configure(
+            base_url: "http://judge.test/v1",
+            model: "m",
+            concurrency: 2,
+            http: http
+          )
+
+        deciding =
+          Task.async(fn -> adapter.decide(conf, Prompts.decision("c"), candidates) end)
+
+        assert_receive {:asked, first}, 1_000
+        assert_receive {:asked, second}, 1_000
+        refute_receive {:asked, _}, 50
+
+        for worker <- [first, second], do: send(worker, :answer)
+        assert {:error, {:endpoint_down, _}} = Task.await(deciding)
+        flush_asked()
+      end
+    end
+
+    # A third may have been asked before the first error stopped the rest.
+    defp flush_asked do
+      receive do
+        {:asked, _} -> flush_asked()
+      after
+        0 -> :ok
+      end
+    end
+
     test "a failing HTTP function is an error of that decision: the caller lives, nothing is logged" do
       candidates = for n <- 1..3, do: %{id: "A#{n}", text: "EVIDENCE TEXT"}
 
@@ -189,7 +230,7 @@ defmodule AshAcceptance.AdaptersTest do
         {fn r -> exit({:failed, r}) end, "exit of a tuple"},
         {fn r -> throw(r) end, "throw of a map"},
         {fn r -> {:unexpected, r} end, "answered a tuple"},
-        {fn r -> Map.fetch!(%{}, r) end, "KeyError"}
+        {fn r -> Map.fetch!(%{judge: 1}, inspect(r)) end, "KeyError"}
       ]
 
       for adapter <- [Splash, Vllm, ChatCompletions], {fun, type} <- failures do
@@ -605,6 +646,34 @@ defmodule AshAcceptance.AdaptersTest do
           %{id: "A1", text: "EVIDENCE TEXT"}
         ])
 
+    test "decisions come back in the order of their candidates, whichever finishes first" do
+      test = self()
+      answers = %{"one" => "supports", "two" => "contradicts", "three" => "irrelevant"}
+
+      http = fn %{json: %{"messages" => [_, %{"content" => content}]}} ->
+        text = Enum.find(Map.keys(answers), &(content =~ ~s("text":"#{&1}")))
+        send(test, {:asked, text, self()})
+        receive do: (:answer -> said(~s({"answer":"#{answers[text]}","confidence":0.9})))
+      end
+
+      conf = %{chat(& &1) | http: http}
+      candidates = for text <- ["one", "two", "three"], do: %{id: text, text: text}
+
+      deciding =
+        Task.async(fn -> ChatCompletions.decide(conf, Prompts.decision("c"), candidates) end)
+
+      # The last candidate is answered, and its worker gone, before the first.
+      for text <- ["three", "two", "one"] do
+        assert_receive {:asked, ^text, worker}, 1_000
+        ref = Process.monitor(worker)
+        send(worker, :answer)
+        assert_receive {:DOWN, ^ref, _, _, _}, 1_000
+      end
+
+      assert {:ok, decisions} = Task.await(deciding)
+      assert Enum.map(decisions, & &1.answer) == ["supports", "contradicts", "irrelevant"]
+    end
+
     test "a confidence that is not a number from 0 to 1 is a bad response" do
       huge = String.duplicate("9", 400)
 
@@ -705,6 +774,10 @@ defmodule AshAcceptance.AdaptersTest do
       assert ask.(nil, named) == {:error, :error}
 
       models = fn _ -> ok(%{"data" => [%{"id" => "m"}]}) end
+      listed = [answer_models: ["m-b", "m-a", "m-b"]]
+      assert {:ok, sorted} = ChatCompletions.identity(chat(models, listed))
+      assert sorted["answer_models"] == ~s(["m-a","m-b"])
+
       assert {:ok, identity} = ChatCompletions.identity(chat(models, named))
       assert %{"model" => "m", "answer_models" => ~s(["m-2027-01-01"])} = identity
       assert {:ok, plain} = ChatCompletions.identity(chat(models))

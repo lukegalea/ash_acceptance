@@ -753,9 +753,14 @@ defmodule AshAcceptance.Cascade do
 
     case Judge.call(judge, :ledger, fn ->
            case module.record(conf, entry) do
-             :ok -> {:ok, :recorded}
-             {:error, reason} -> {:error, {:record_failed, inspect(reason, limit: 3)}}
-             other -> {:error, {:record_failed, "answered #{inspect(other, limit: 3)}"}}
+             :ok ->
+               {:ok, :recorded}
+
+             {:error, reason} ->
+               {:error, {:record_failed, "answered an error: #{Judge.type(reason)}"}}
+
+             other ->
+               {:error, {:record_failed, "answered #{Judge.type(other)}, not :ok"}}
            end
          end) do
       {:ok, :recorded} ->

@@ -52,6 +52,10 @@ defmodule AshAcceptance.Adapters.Http do
   of `candidates`, `conf.concurrency` at a time: every decision in order, or the first
   error. A raise, an exit or a throw in one is that decision's `:bad_response`, named by
   its type: a worker that died would take the caller with it and log its candidate.
+
+  A process that `http` links to itself is the host's to guard: when it crashes, its exit
+  signal still ends the worker and the caller. Start it unlinked (`spawn_monitor/1`,
+  `Task.Supervisor.async_nolink/2`).
   """
   @spec decide_each(map(), [map()], (map() -> {:ok, map()} | {:error, {atom(), String.t()}})) ::
           {:ok, [map()]} | {:error, {atom(), String.t()}}

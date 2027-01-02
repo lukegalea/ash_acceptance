@@ -39,6 +39,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0 # the usage rules check compares with the base branch
+      - name: The independent-review script's tests
+        run: python3 -B -m unittest discover -s .github/independent-review
       - uses: erlef/setup-beam@v1
         with:
           otp-version: "27.3.4"

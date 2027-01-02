@@ -359,12 +359,34 @@ defmodule AshAcceptance.AgentRunJudgedTest do
     for {answer, detail} <- [
           {&{:error, &1}, "answered an error: a map"},
           {&{:error, inspect(&1)}, "answered an error: text or bytes"},
+          {fn _ -> {:error, :enospc} end, "answered an error: :enospc"},
           {& &1, "answered a map, not :ok"}
         ] do
       judge = %{judge() | ledger: {LeakyLedger, %{config: [answer: answer]}}}
 
       assert {:error, %Judge.Stop{stage: :ledger, reason: :record_failed, detail: ^detail}} =
                Judged.verdict(judge, @criterion, [run()])
+    end
+  end
+
+  test "a file ledger that cannot be written says why, without its path" do
+    path =
+      Path.join(System.tmp_dir!(), "ledger_read_only_#{System.unique_integer([:positive])}.jsonl")
+
+    File.write!(path, "")
+    File.chmod!(path, 0o400)
+    on_exit(fn -> File.rm!(path) end)
+
+    full = if File.exists?("/dev/full"), do: [{"/dev/full", ":enospc"}], else: []
+
+    for {path, code} <- [{path, ":eacces"} | full] do
+      {:ok, conf} = AshAcceptance.FileLedger.configure(path: path)
+      judge = %{judge() | ledger: {AshAcceptance.FileLedger, %{config: conf}}}
+
+      assert {:error, %Judge.Stop{stage: :ledger, reason: :record_failed, detail: detail}} =
+               Judged.verdict(judge, @criterion, [run()])
+
+      assert detail == "answered an error: " <> code
     end
   end
 

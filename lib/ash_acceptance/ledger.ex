@@ -31,9 +31,9 @@ defmodule AshAcceptance.Ledger do
       so a first ask's `contradicts` stays visible after a later answer.
 
   `record/2` must answer `:ok` only once the entry is durable. Any other answer
-  stops the compile (`AshAcceptance.Judge.Stop`, stage `:ledger`). The stop names the
-  type of an error's reason and does not quote it, since it may hold the entry: log
-  what you need to diagnose it in the ledger.
+  stops the compile (`AshAcceptance.Judge.Stop`, stage `:ledger`). The stop shows
+  an error's reason when it is an atom (`{:error, :enospc}`). Any other reason is named
+  by its type and not quoted, since it may hold the entry.
   """
 
   @callback configure(opts :: keyword()) :: {:ok, term()} | {:error, {atom(), String.t() | nil}}

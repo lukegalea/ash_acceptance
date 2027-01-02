@@ -95,6 +95,26 @@ defmodule AshAcceptance.AdaptersTest do
       refute inspect(stop) =~ "the-key"
     end
 
+    test "a base URL without http or https is refused, and not quoted" do
+      for adapter <- [Splash, Vllm, ChatCompletions] do
+        for bad <- [
+              "judge.test/v1",
+              "judge.test:4000/v1",
+              "ftp://judge.test",
+              "http://",
+              "//judge.test"
+            ] do
+          assert {:error, {:invalid_config, why}} = adapter.configure(base_url: bad, model: "m")
+          assert why =~ "must be an http:// or https:// URL"
+          refute why =~ "judge.test"
+        end
+
+        for good <- ["http://judge.test/v1", "https://judge.test", "HTTPS://judge.test/v1/"] do
+          assert {:ok, _} = adapter.configure(base_url: good, model: "m")
+        end
+      end
+    end
+
     test "an unconfigured adapter is judge unavailable: the load stops" do
       config =
         AshAcceptance.Test.StubJudge.config()
@@ -151,6 +171,39 @@ defmodule AshAcceptance.AdaptersTest do
         refute detail =~ "10.9.8.7"
         refute detail =~ "secret body"
         refute detail =~ "k=v"
+      end
+    end
+
+    test "an answer in another shape is a bad response that is not quoted" do
+      for answer <- [:ok, "SECRET", {:ok, "SECRET"}, {:ok, %{status: "SECRET", body: 1}}, nil] do
+        assert {:error, {:bad_response, detail}} = Http.request(%{http: fn _ -> answer end}, @req)
+        refute detail =~ "SECRET"
+      end
+    end
+
+    test "a failing HTTP function is an error of that decision: the caller lives, nothing is logged" do
+      candidates = for n <- 1..3, do: %{id: "A#{n}", text: "EVIDENCE TEXT"}
+
+      failures = [
+        {fn r -> raise ArgumentError, inspect(r) end, "ArgumentError"},
+        {fn r -> exit({:failed, r}) end, "exit of a tuple"},
+        {fn r -> throw(r) end, "throw of a map"},
+        {fn r -> {:unexpected, r} end, "answered a tuple"},
+        {fn r -> Map.fetch!(%{}, r) end, "KeyError"}
+      ]
+
+      for adapter <- [Splash, Vllm, ChatCompletions], {fun, type} <- failures do
+        {:ok, conf} = adapter.configure(base_url: "http://judge.test/v1", model: "m", http: fun)
+
+        {result, log} =
+          ExUnit.CaptureLog.with_log(fn ->
+            adapter.decide(conf, Prompts.decision("c"), candidates)
+          end)
+
+        assert {:error, {:bad_response, detail}} = result
+        assert detail =~ type
+        refute detail =~ "EVIDENCE"
+        assert log == ""
       end
     end
   end
@@ -601,8 +654,8 @@ defmodule AshAcceptance.AdaptersTest do
             {%{"finish_reason" => "length"}, "did not finish"},
             {%{"finish_reason" => "content_filter"}, "did not finish"},
             {%{"finish_reason" => nil}, "did not finish"},
-            {%{"model" => "other"}, "does not name the configured model"},
-            {%{"model" => nil}, "does not name the configured model"},
+            {%{"model" => "other"}, "names neither the configured model"},
+            {%{"model" => nil}, "names neither the configured model"},
             {%{"choices" => []}, "no message"}
           ] do
         assert {:error, {:bad_response, detail}} = decided(fn _ -> said(decision, changes) end)
@@ -619,6 +672,51 @@ defmodule AshAcceptance.AdaptersTest do
 
         assert {:error, {:bad_response, ^why}} =
                  ChatCompletions.verdict(chat(fn _ -> said("", refused) end), request)
+      end
+    end
+
+    test "another id is accepted only when the host names it, and the identity records it" do
+      decision = ~s({"answer":"supports","confidence":0.9})
+      verdict = ~s({"verdict":"supports","reason":"the heading","cited_ids":["A1"]})
+      request = Prompts.verdict("c", [%{id: "A1", text: "t", image: nil}])
+
+      ask = fn model, opts ->
+        decide =
+          ChatCompletions.decide(
+            chat(fn _ -> said(decision, %{"model" => model}) end, opts),
+            Prompts.decision("c"),
+            [%{id: "A1", text: "t"}]
+          )
+
+        answer =
+          ChatCompletions.verdict(
+            chat(fn _ -> said(verdict, %{"model" => model}) end, opts),
+            request
+          )
+
+        {elem(decide, 0), elem(answer, 0)}
+      end
+
+      named = [answer_models: ["m-2027-01-01"]]
+      assert ask.("m-2027-01-01", named) == {:ok, :ok}
+      assert ask.("m", named) == {:ok, :ok}
+      assert ask.("m-2027-01-01", []) == {:error, :error}
+      assert ask.("m-2027-02-02", named) == {:error, :error}
+      assert ask.(nil, named) == {:error, :error}
+
+      models = fn _ -> ok(%{"data" => [%{"id" => "m"}]}) end
+      assert {:ok, identity} = ChatCompletions.identity(chat(models, named))
+      assert %{"model" => "m", "answer_models" => ~s(["m-2027-01-01"])} = identity
+      assert {:ok, plain} = ChatCompletions.identity(chat(models))
+      refute Map.has_key?(plain, "answer_models")
+
+      for bad <- ["m-2027-01-01", [nil], [""], [:m], %{}] do
+        assert {:error, {:invalid_config, "answer_models must be a list of model ids"}} =
+                 ChatCompletions.configure(
+                   base_url: "http://x/v1",
+                   model: "m",
+                   answer_models: bad
+                 )
       end
     end
 

@@ -19,6 +19,7 @@ defmodule AshAcceptance.Adapters.Config do
     :batch,
     :verdict_opts,
     :endpoint,
+    :answer_models,
     :http
   ]
 

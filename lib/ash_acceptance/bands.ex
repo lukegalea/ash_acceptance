@@ -394,13 +394,30 @@ defmodule AshAcceptance.Bands do
   @doc """
   Whether `table` may admit what `judge`'s models answer, for a caller that bands
   without a compile: `judged_by_family/2`, where a configured table that names no
-  `family` (no table file may) is held to the instrument only.
+  `family` (no table file may) is held to the instrument only. Nothing is admitted
+  under a certified table while the decider's or the verdicter's identity is missing
+  (a judge that is not `AshAcceptance.Judge.ready/1`): there is nothing to hold the
+  table to, and a table that names neither would match it.
   """
   @spec admits(t() | nil, %{atom() => map()}) :: :ok | {:error, String.t()}
   def admits(table, identities) do
-    if certified?(table) and table.family == nil,
-      do: judged_by_instrument(table, identities),
-      else: judged_by_family(table, identities)
+    missing = Enum.reject([:decider, :verdicter], &is_map(identities[&1]))
+
+    cond do
+      not certified?(table) ->
+        :ok
+
+      missing != [] ->
+        {:error,
+         "band table #{table.version} admits nothing: the identity of the judge's " <>
+           "#{Enum.join(missing, " and ")} was not read, so the judge is not ready"}
+
+      table.family == nil ->
+        judged_by_instrument(table, identities)
+
+      true ->
+        judged_by_family(table, identities)
+    end
   end
 
   @doc """

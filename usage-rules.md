@@ -130,6 +130,11 @@
 - `verdict_opts: [extra: ...]` is recorded in the judge's identity: put no secret
   in it. It may not name `model` or `messages`. Name an endpoint with the
   `endpoint` label of `AshAcceptance.Adapters.ChatCompletions`, never by its URL.
+- When an endpoint answers a model alias with a dated id, name that id in the
+  `answer_models` of `AshAcceptance.Adapters.ChatCompletions`. A changed list needs a
+  new certification of the band table.
+- Give `AshAcceptance.AgentRun.Judged` a judge that went through
+  `AshAcceptance.Judge.ready/1`: a band table admits nothing from one that did not.
 - `AshAcceptance.Gate.check/2` reads a candidate only. Waive an `insufficient`
   criterion only with a written reason. `review`, `not_met` and `unreachable`
   cannot be waived.

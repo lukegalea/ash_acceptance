@@ -6,8 +6,9 @@ First version.
 - Added `AshAcceptance.Adapters.ChatCompletions`: the judge's stages 3 and 4 on a hosted
   chat-completions model that gives no token log-probabilities. The model states its confidence;
   one that is not a number from 0 to 1 is a bad response. So is an answer that was refused, is not
-  finished, or does not name the configured model. Its identity names the instrument
-  (`"chat-completions"`) and the endpoint, by the host's `endpoint` label or a hash, never the URL.
+  finished, or names neither the configured model nor one of the host's `answer_models`. Its
+  identity names the instrument (`"chat-completions"`), the `answer_models`, and the endpoint, by
+  the host's `endpoint` label or a hash, never the URL.
 - A certified band table can name the `instrument` it was certified with
   (`mix ash_acceptance.bands --instrument I`) and covers only that one: a compile under a table for
   another instrument refuses, and an agent run's judged criterion is `review`. A table without one
@@ -15,7 +16,11 @@ First version.
   else. `drop_at` drops an answer of an adapter that names an instrument only under a table that
   covers it.
 - `AshAcceptance.AgentRun.Judged` also admits nothing under a table whose `family` is not the
-  judge's model, and needs a judge that is `Judge.ready/1`.
+  judge's model, and needs a judge that is `Judge.ready/1`, whatever the table names: a table
+  without a family or an instrument covers nothing else.
+- In `ChatCompletions`, `Vllm` and `Splash`, a failing request function is an error of that
+  decision. A stopped judge's reason names the type of an unexpected value and does not quote it.
+- `ChatCompletions`, `Vllm` and `Splash` refuse a base URL without `http://` or `https://`.
 - A loaded judge's configuration is redacted when inspected.
 - The `extra` of `verdict_opts` may not name `model` or `messages`.
 - `AgentRun.new/1` refuses a map with two keys that differ only in bytes that are not valid UTF-8;

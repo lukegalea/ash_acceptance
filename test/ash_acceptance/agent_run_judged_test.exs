@@ -158,6 +158,35 @@ defmodule AshAcceptance.AgentRunJudgedTest do
       end
     end
 
+    test "is admitted only when its identities were read, whatever the table names" do
+      [settings: [band_table: table]] = certified()
+
+      for instrument <- ["stated", nil], family <- [nil, "stub"] do
+        judge =
+          judge(
+            all: [instrument: instrument],
+            settings: [band_table: %{table | family: family, instrument: instrument}]
+          )
+
+        assert {:ok, %{"verdict" => "met"}} = Judged.verdict(judge, @criterion, [run()])
+
+        for identities <- [
+              %{},
+              Map.delete(judge.identities, :decider),
+              Map.delete(judge.identities, :verdicter)
+            ],
+            table <- [judge.band_table, %{table | family: nil, instrument: nil}] do
+          unread = %{judge | identities: identities, band_table: table}
+
+          assert {:ok, %{"verdict" => "review", "reasons" => [why | _]} = entry} =
+                   Judged.verdict(unread, @criterion, [run()])
+
+          assert why =~ "was not read, so the judge is not ready"
+          assert [%{"band" => "review", "band_table_version" => nil}] = entry["judged"]
+        end
+      end
+    end
+
     test "has an atom dropped only under a table that covers it" do
       decide = fn text ->
         if text =~ "edit_file", do: {"irrelevant", 1.0}, else: {"supports", 0.9}
@@ -171,6 +200,9 @@ defmodule AshAcceptance.AgentRunJudgedTest do
       decider = [decider: [decide: decide]]
       assert [_ | _] = dropped.(named("stated", "stated", decider))
       assert dropped.(named("stated", nil, decider)) == []
+      # The right instrument, certified with another model.
+      other = named("stated", "stated", decider)
+      assert dropped.(%{other | band_table: %{other.band_table | family: "other"}}) == []
       assert dropped.(judge([all: [instrument: "stated"]] ++ decider)) == []
       assert dropped.(%{judge(decider) | identities: %{}}) == []
       # An adapter that names none drops as before, with a table or without.
@@ -274,6 +306,24 @@ defmodule AshAcceptance.AgentRunJudgedTest do
              Judged.verdict(judge(), %{"id" => "X"}, [run()])
 
     assert "a judged criterion needs its wording" in reasons
+  end
+
+  test "what a component throws or answers is named by its type, never quoted" do
+    text = "EVIDENCE TEXT"
+
+    for {fun, type} <- [
+          {fn -> throw({:no, text}) end, "throw of a tuple"},
+          {fn -> exit(text) end, "exit of text or bytes"},
+          {fn -> raise text end, "RuntimeError"},
+          {fn -> [text] end, "answered a list"},
+          {fn -> {:error, text} end, "answered a tuple"}
+        ] do
+      assert {:error, %Judge.Stop{stage: :decider, detail: detail}} =
+               Judge.call(judge(), :decider, fun)
+
+      assert detail =~ type
+      refute detail =~ "EVIDENCE"
+    end
   end
 
   test "a failing component stops the judge instead of answering" do

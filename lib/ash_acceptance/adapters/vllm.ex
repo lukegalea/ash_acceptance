@@ -38,13 +38,13 @@ defmodule AshAcceptance.Adapters.Vllm do
 
   @impl AshAcceptance.Judge.Component
   def configure(opts) do
-    with {:ok, base} <- Http.option_or_env(opts, :base_url, :base_url_env, "vLLM base URL"),
+    with {:ok, base} <- Http.base_url(opts, "vLLM base URL"),
          {:ok, model} <- Http.option_or_env(opts, :model, :model_env, "vLLM model"),
          {:ok, key} <- api_key(opts),
          {:ok, verdict_opts} <- OpenAICompatible.verdict_options(opts[:verdict_opts] || []) do
       {:ok,
        %Config{
-         base_url: String.trim_trailing(base, "/"),
+         base_url: base,
          model: model,
          api_key: key,
          timeout_ms: opts[:timeout_ms] || 120_000,
@@ -100,20 +100,7 @@ defmodule AshAcceptance.Adapters.Vllm do
   def decide(conf, request, candidates) do
     ids = Enum.map(request["options"], & &1["id"])
 
-    candidates
-    |> Task.async_stream(&decide_one(conf, request, ids, &1),
-      max_concurrency: conf.concurrency,
-      timeout: :infinity,
-      ordered: true
-    )
-    |> Enum.reduce_while({:ok, []}, fn
-      {:ok, {:ok, d}}, {:ok, acc} -> {:cont, {:ok, [d | acc]}}
-      {:ok, {:error, _} = error}, _acc -> {:halt, error}
-    end)
-    |> case do
-      {:ok, ds} -> {:ok, Enum.reverse(ds)}
-      error -> error
-    end
+    Http.decide_each(conf, candidates, &decide_one(conf, request, ids, &1))
   end
 
   defp decide_one(conf, request, ids, candidate) do

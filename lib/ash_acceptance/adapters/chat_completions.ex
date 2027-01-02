@@ -28,6 +28,14 @@ defmodule AshAcceptance.Adapters.ChatCompletions do
   identity records a SHA-256 of the base URL without any user, password, query
   or fragment. The URL itself is never recorded.
 
+  `answer_models` is a list of the other ids the endpoint may answer with, for one
+  that lists the configured model as an alias and answers with a dated id
+  (`model: "m-latest", answer_models: ["m-2027-01-01"]`). Each is the host's explicit
+  choice: any id that is neither the configured one nor in the list is a bad
+  response. The list is recorded in the identity (`"answer_models"`, as JSON). A band
+  table's `family` stays the configured model's id, so a changed list needs a new
+  certification.
+
   ## Limits
 
     * A stated confidence is the model's own number and not a measurement. Only
@@ -40,8 +48,7 @@ defmodule AshAcceptance.Adapters.ChatCompletions do
       any table.
     * A response counts only when it is whole and from the configured model:
       `finish_reason` is `stop`, there is no `refusal`, and `model` is the
-      configured id. An endpoint that answers an alias with a dated id needs the
-      dated id configured.
+      configured id or one of `answer_models`.
   """
 
   @behaviour AshAcceptance.Judge.Component
@@ -59,20 +66,22 @@ defmodule AshAcceptance.Adapters.ChatCompletions do
   @impl AshAcceptance.Judge.Component
   def configure(opts) do
     with {:ok, base} <-
-           Http.option_or_env(opts, :base_url, :base_url_env, "chat completions base URL"),
+           Http.base_url(opts, "chat completions base URL"),
          {:ok, model} <- Http.option_or_env(opts, :model, :model_env, "chat completions model"),
          {:ok, key} <- api_key(opts),
          {:ok, endpoint} <- endpoint(opts[:endpoint], base),
+         {:ok, answer_models} <- answer_models(opts[:answer_models]),
          {:ok, verdict_opts} <- OpenAICompatible.verdict_options(opts[:verdict_opts] || []) do
       {:ok,
        %Config{
-         base_url: String.trim_trailing(base, "/"),
+         base_url: base,
          model: model,
          api_key: key,
          timeout_ms: opts[:timeout_ms] || 120_000,
          concurrency: opts[:concurrency] || 4,
          verdict_opts: verdict_opts,
          endpoint: endpoint,
+         answer_models: answer_models,
          http: opts[:http]
        }}
     end
@@ -106,6 +115,14 @@ defmodule AshAcceptance.Adapters.ChatCompletions do
           "endpoint must be a label of at most 64 letters, digits, dots, underscores and hyphens"}}
   end
 
+  defp answer_models(nil), do: {:ok, []}
+
+  defp answer_models(ids) do
+    if is_list(ids) and Enum.all?(ids, &(is_binary(&1) and String.trim(&1) != "")),
+      do: {:ok, ids |> Enum.uniq() |> Enum.sort()},
+      else: {:error, {:invalid_config, "answer_models must be a list of model ids"}}
+  end
+
   @impl AshAcceptance.Judge.Component
   def identity(conf) do
     with {:ok, identity} <- OpenAICompatible.identity(conf, "chat-completions") do
@@ -115,9 +132,15 @@ defmodule AshAcceptance.Adapters.ChatCompletions do
        identity
        |> Map.put("verdict_opts", Jason.encode!(opts))
        |> Map.put("instrument", @instrument)
-       |> Map.put("endpoint", conf.endpoint)}
+       |> Map.put("endpoint", conf.endpoint)
+       |> put_answer_models(conf.answer_models)}
     end
   end
+
+  defp put_answer_models(identity, []), do: identity
+
+  defp put_answer_models(identity, ids),
+    do: Map.put(identity, "answer_models", Jason.encode!(ids))
 
   @doc """
   The chat body of one decision (the criterion first, the atom last), with
@@ -166,33 +189,20 @@ defmodule AshAcceptance.Adapters.ChatCompletions do
   def decide(conf, request, candidates) do
     ids = Enum.map(request["options"], & &1["id"])
 
-    candidates
-    |> Task.async_stream(&decide_one(conf, request, ids, &1),
-      max_concurrency: conf.concurrency,
-      timeout: :infinity,
-      ordered: true
-    )
-    |> Enum.reduce_while({:ok, []}, fn
-      {:ok, {:ok, d}}, {:ok, acc} -> {:cont, {:ok, [d | acc]}}
-      {:ok, {:error, _} = error}, _acc -> {:halt, error}
-    end)
-    |> case do
-      {:ok, ds} -> {:ok, Enum.reverse(ds)}
-      error -> error
-    end
+    Http.decide_each(conf, candidates, &decide_one(conf, request, ids, &1))
   end
 
   defp decide_one(conf, request, ids, candidate) do
     body = decision_body(conf.model, request, candidate, conf.verdict_opts[:extra])
 
     with {:ok, response} <- OpenAICompatible.chat(conf, body),
-         :ok <- whole(response, conf.model),
+         :ok <- whole(response, conf),
          do: parse_decision(response, ids)
   end
 
-  # An answer counts only when the configured model gave it and finished it. What the
+  # An answer counts only when a model the host configured gave it and finished it. What the
   # response holds instead is not repeated: it is the endpoint's text.
-  defp whole(%{"choices" => [%{"message" => %{} = message} = choice | _]} = response, model) do
+  defp whole(%{"choices" => [%{"message" => %{} = message} = choice | _]} = response, conf) do
     cond do
       message["refusal"] not in [nil, ""] ->
         bad("the model refused to answer")
@@ -200,15 +210,15 @@ defmodule AshAcceptance.Adapters.ChatCompletions do
       choice["finish_reason"] != "stop" ->
         bad("the model did not finish its answer (finish_reason is not stop)")
 
-      response["model"] != model ->
-        bad("the response does not name the configured model")
+      response["model"] not in [conf.model | conf.answer_models] ->
+        bad("the response names neither the configured model nor one of answer_models")
 
       true ->
         :ok
     end
   end
 
-  defp whole(_response, _model), do: bad("the chat response has no message")
+  defp whole(_response, _conf), do: bad("the chat response has no message")
 
   defp bad(detail), do: {:error, {:bad_response, detail}}
 
@@ -244,7 +254,7 @@ defmodule AshAcceptance.Adapters.ChatCompletions do
     body = OpenAICompatible.verdict_body(conf.model, request, conf.verdict_opts)
 
     with {:ok, response} <- OpenAICompatible.chat(conf, body),
-         :ok <- whole(response, conf.model),
+         :ok <- whole(response, conf),
          do: OpenAICompatible.parse_verdict(response)
   end
 end

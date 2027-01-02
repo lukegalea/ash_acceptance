@@ -36,16 +36,24 @@ instrument covers it ([certifying](certifying.md)). Under no such table:
   stay `review` under a table too.
 
 A confidence that is not a number from 0 to 1 stops the judge as a bad
-response. So does a decision that the model refused, did not finish
-(`finish_reason` other than `stop`), or that names another model than the
-configured one. An endpoint that answers an alias with a dated model id needs
-the dated id configured. `extra` goes into the requests of both stages.
+response. So does an answer that the model refused, did not finish
+(`finish_reason` other than `stop`), or that names a model the host did not
+configure. `extra` goes into the requests of both stages.
+
+Some endpoints list an alias and answer with a dated id. Name each id you accept:
+`model: "m-latest", answer_models: ["m-2027-01-01"]`. The list is recorded in the
+identity. A band table's `family` is still the configured id, so a changed list
+needs a new certification.
 
 The identity also names the endpoint: the host's label (`endpoint: "eu-gateway"`),
 or a SHA-256 of the base URL. It never holds the URL.
 
 A host's own adapter whose confidence is stated by the model should name an
 `"instrument"` in its identity too.
+
+The base URL of `Splash`, `Vllm` and `ChatCompletions` must start with `http://` or
+`https://`. In all three a failing request function is an error of that decision: the
+judge stops, and the reason names the kind of failure, not what was sent or answered.
 
 A host writes its own module for any behaviour these do not cover:
 `AshAcceptance.Judge.Embedder`, `Reranker`, `Decider`, `Verdicter`, plus

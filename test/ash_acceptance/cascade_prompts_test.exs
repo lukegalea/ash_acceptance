@@ -1,5 +1,5 @@
 defmodule AshAcceptance.CascadePromptsTest do
-  @moduledoc "The words the cascade puts to a model: the verdict system text follows the evidence source."
+  @moduledoc "The cascade's words: the verdict system text follows the evidence source."
   use ExUnit.Case, async: true
 
   alias AshAcceptance.Cascade.Prompts
@@ -21,9 +21,10 @@ defmodule AshAcceptance.CascadePromptsTest do
   end
 
   test "an ask again keeps the source's system text and adds the rules" do
-    request = Prompts.verdict("The answer says done.", @shortlist, [Prompts.verdict_rules()[:cite]], :agent)
+    rules = [Prompts.verdict_rules()[:cite]]
+    request = Prompts.verdict("The answer says done.", @shortlist, rules, :agent)
 
     assert request["system"] == Prompts.verdict_system(:agent)
-    assert request["rules"] == [Prompts.verdict_rules()[:cite]]
+    assert request["rules"] == rules
   end
 end

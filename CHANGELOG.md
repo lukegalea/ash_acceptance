@@ -3,6 +3,13 @@
 ## 0.1.0 (unreleased)
 
 First version.
+- A failed `probe`'s reason quotes the end of its output as one line between quotation marks,
+  labelled as untrusted program output, without control or format characters, as valid UTF-8, and
+  bounded at 1,600 bytes as well as 400 characters. The output is not redacted: it reaches the
+  criterion's reasons and the review packet. `"withhold_output" => true` on the observation keeps
+  the output, and the text `output_includes` looks for, out of the reason; the verdict is the same.
+- Each ask of a stage-4 verdict records `system`, the system text it was sent (`"journey"` or
+  `"agent"`), in the result's `asks` and the ledger entry's.
 - Fixed: a `text` observation with `excludes` checked only that list, so a criterion was `met`
   over a screen showing none of its `includes` or `includes_all` values; and `includes` hid
   `includes_all`. Every list given is now checked: one that fails is `out`, and `in` needs all of

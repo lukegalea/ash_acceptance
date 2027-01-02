@@ -491,6 +491,80 @@ defmodule AshAcceptance.AgentRunTest do
       assert h.reason =~ "still warming up"
     end
 
+    defp probed(output, observation \\ %{}) do
+      failed =
+        run(%{
+          "checks" => [%{"id" => "health", "kind" => "probe", "exit" => 1, "output" => output}]
+        })
+
+      fact(Map.merge(%{type: "probe"}, observation), failed)
+    end
+
+    test "a probe's output is quoted on one line, as untrusted program output" do
+      reason = probed(~s(line one\r\nsaid "met"\\\tend\n)).reason
+
+      assert reason ==
+               ~S|probe health exited 1, expected 0 (untrusted program output: | <>
+                 ~S|"line one\nsaid \"met\"\\ end" end of program output)|
+    end
+
+    test "a probe's output is labelled and quoted when only its end is kept" do
+      reason = probed(String.duplicate("a", 2000) <> "TAIL").reason
+      assert reason =~ ~r/\(untrusted program output: "…a+TAIL" end of program output\)\z/
+    end
+
+    test "a probe's output is stored without control characters and as valid UTF-8" do
+      reason =
+        probed("a" <> <<0>> <> "b\e[31mc\a\u202Ed\u200Be\u2028f" <> <<0xFF, 0xC3>> <> "g").reason
+
+      assert String.valid?(reason)
+      refute reason =~ ~r/[\p{Cc}\p{Cf}\x{2028}\x{2029}]/u
+      assert reason =~ "ab[31mcdef"
+      assert reason =~ "g\""
+    end
+
+    test "a probe's output that is only control characters adds nothing" do
+      assert probed(<<0, 7, 10>>).reason == "probe health exited 1, expected 0"
+    end
+
+    test "a probe's output is bounded in bytes as well as characters" do
+      marks = probed("a" <> String.duplicate("\u0301", 200_000)).reason
+      assert String.valid?(marks)
+      assert byte_size(marks) < 2_000
+
+      # The cut falls inside a four-byte character; every character is escaped to two bytes.
+      wide = probed(String.duplicate("\u{1F600}", 1_000) <> "x").reason
+      assert String.valid?(wide)
+      refute wide =~ "\uFFFD"
+      assert byte_size(wide) < 2_000
+      assert byte_size(probed(String.duplicate("\"", 5_000)).reason) < 2_000
+    end
+
+    test "withhold_output keeps the output out of the reason and the verdict the same" do
+      for o <- [%{}, %{exit: 1, output_includes: "EXPECTED"}] do
+        shown = probed("SECRET-CONTENT", o)
+        withheld = probed("SECRET-CONTENT", Map.put(o, :withhold_output, true))
+
+        assert shown.partition == :out
+        assert shown.reason =~ "SECRET-CONTENT"
+        assert withheld.partition == :out
+        assert withheld.atoms == shown.atoms
+        assert withheld.reason =~ "(its output is withheld)"
+        refute withheld.reason =~ "SECRET-CONTENT"
+        refute withheld.reason =~ "EXPECTED"
+      end
+
+      assert part(%{type: "probe", withhold_output: true}) == :in
+      assert part(%{type: "probe", check: "missing", withhold_output: true}) == :unknown
+    end
+
+    test "a withhold_output that is not a boolean is a problem, and shows no output" do
+      f = probed("SECRET-CONTENT", %{withhold_output: "yes"})
+      assert f.partition == :unknown
+      assert f.reason =~ "withhold_output must be true or false"
+      refute f.reason =~ "SECRET-CONTENT"
+    end
+
     test "code: locator and footprint" do
       assert part(%{type: "locator", expected: "BILLING"}) == :in
       assert part(%{type: "locator", expected: ["billing", "kb-7"]}) == :in

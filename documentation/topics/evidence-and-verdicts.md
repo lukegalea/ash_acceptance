@@ -98,7 +98,8 @@ below; a check result never substitutes for a journey observation.
    (`AshAcceptance.Ledger`, over ash_judgments in the host) before it is used.
    Every ask is recorded: a verdict's ledger entry (`ledger.jsonl` of a
    certifying run) and its result in `candidate.json` carry `attempts` and
-   `asks` (each ask's verdict, citations, reason and malformed kinds), and a
+   `asks` (each ask's verdict, citations, reason, malformed kinds and which
+   system text it was sent, `journey` or `agent`), and a
    criterion's reason naming a judged result or a contradiction says
    `(verdict after N asks)` when it took more than one.
    **Every judged result is `review`** until a person certifies a band table
@@ -169,6 +170,20 @@ result names, is `unknown`.
 
 %{"type" => "exunit", "suite" => "unit", "test" => "test/export_test.exs::writes a header"}
 %{"type" => "exunit", "suite" => "unit", "ac" => "EXP-1/AC-2"}
+```
+
+The reason of a `probe` that did not hold quotes the end of what the probe
+printed: at most 400 characters and 1,600 bytes, on one line, without control
+characters, labelled as untrusted program output. **Nothing is redacted.** The
+excerpt is copied into the criterion's reasons, the review packet and whatever
+the host builds from them, so a probe must not print a secret or personal data.
+For a check whose content the agent must not see, put `"withhold_output" => true`
+on the observation: the reason then says that the output is withheld, and the
+verdict is the same. The run's `checks` and the check's atom still hold the
+output, as evidence.
+
+```elixir
+%{"type" => "probe", "check" => "hidden-check", "withhold_output" => true}
 ```
 
 The state kinds compare two snapshots the host records on the run, each a map

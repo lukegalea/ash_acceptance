@@ -152,6 +152,12 @@
   claims there were none. Run code checks (`compile`, `test`, `probe`) outside
   the agent's tools and record their results on the run; never let the agent
   report its own check results.
+- A failed `probe`'s output is quoted in its criterion's reasons, and so in the
+  review packet and any repair turn, **without redaction**: never let a probe
+  print a secret or personal data. For a check whose content the agent must not
+  see, put `"withhold_output" => true` on the `probe` observation: the verdict is
+  the same and the reason says the output is withheld. It covers the reason only,
+  not the run's recorded `checks`, and it changes the criterion's hash.
 - When one committed test decides an agent-run criterion, observe it with
   `exunit` (`suite`, and `test` or `ac`), and record that test run's envelope as
   the `test` check's `results`. Write it to a new path for each run: a file left

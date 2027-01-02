@@ -280,6 +280,10 @@ defmodule AshAcceptance.CompileTest do
 
       requests = verdict_requests()
       assert length(requests) == 2 * length(entries)
+
+      # A journey's atoms get the journey text, at every ask, and the record says so.
+      assert Enum.uniq(Enum.map(requests, & &1["system"])) == [Prompts.verdict_system(:journey)]
+      assert Enum.all?(entries, fn e -> Enum.all?(e["asks"], &(&1["system"] == "journey")) end)
       {first_asks, asked_again} = Enum.split_with(requests, &(not Map.has_key?(&1, "rules")))
       assert length(first_asks) == length(entries)
       assert Enum.all?(asked_again, &(&1["rules"] == [Prompts.verdict_rules()[:reason]]))

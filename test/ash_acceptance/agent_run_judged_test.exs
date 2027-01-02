@@ -20,7 +20,16 @@ defmodule AshAcceptance.AgentRunJudgedTest do
 
   defp judge(overrides \\ []) do
     {:ok, judge} = Judge.load(StubJudge.config(Keyword.put(overrides, :ledger, pid: self())))
-    judge
+
+    # The identities `Judge.ready/1` reads, without its canaries.
+    identities =
+      for name <- Judge.components(), into: %{} do
+        {module, conf} = Judge.component(judge, name)
+        {:ok, identity} = module.identity(conf)
+        {name, identity}
+      end
+
+    %{judge | identities: identities}
   end
 
   defp certified,
@@ -122,6 +131,52 @@ defmodule AshAcceptance.AgentRunJudgedTest do
              )
 
     assert reason =~ "the answer does not say how"
+  end
+
+  describe "a judge whose adapters name an instrument" do
+    defp named(instrument, table_instrument, overrides \\ []) do
+      [settings: [band_table: table]] = certified()
+
+      judge(
+        [
+          all: [instrument: instrument],
+          settings: [band_table: %{table | instrument: table_instrument}]
+        ] ++ overrides
+      )
+    end
+
+    test "is admitted only by a table certified with that instrument" do
+      assert {:ok, %{"verdict" => "met"}} =
+               Judged.verdict(named("stated", "stated"), @criterion, [run()])
+
+      for {instrument, table} <- [{"stated", nil}, {"stated", "other"}, {nil, "stated"}] do
+        assert {:ok, %{"verdict" => "review", "reasons" => [why | _]} = entry} =
+                 Judged.verdict(named(instrument, table), @criterion, [run()])
+
+        assert why =~ "a table covers only the instrument it was certified with"
+        assert [%{"band" => "review", "band_table_version" => nil}] = entry["judged"]
+      end
+    end
+
+    test "has an atom dropped only under a table that covers it" do
+      decide = fn text ->
+        if text =~ "edit_file", do: {"irrelevant", 1.0}, else: {"supports", 0.9}
+      end
+
+      dropped = fn judge ->
+        {:ok, %{"judged" => [judged]}} = Judged.verdict(judge, @criterion, [run()])
+        judged["dropped"]
+      end
+
+      decider = [decider: [decide: decide]]
+      assert [_ | _] = dropped.(named("stated", "stated", decider))
+      assert dropped.(named("stated", nil, decider)) == []
+      assert dropped.(judge([all: [instrument: "stated"]] ++ decider)) == []
+      assert dropped.(%{judge(decider) | identities: %{}}) == []
+      # An adapter that names none drops as before, with a table or without.
+      assert [_ | _] = dropped.(judge(decider))
+      assert [_ | _] = dropped.(judge(certified() ++ decider))
+    end
   end
 
   # What the verdicter answers reaches the band table through the whole cascade.

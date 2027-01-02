@@ -18,7 +18,34 @@ config :ash_acceptance, :judge,
 |---|---|---|
 | `Splash` | decider, verdicter | `/v1/judgments`: decision-mode option probabilities, text only. `/v1/chat/completions`: a `json_schema` verdict, with images |
 | `Vllm` | decider, verdicter | `/v1/chat/completions` with top-20 logprobs, renormalised over the option letters, criterion first. The same verdict; `verdict_opts` (`max_tokens`, `extra`) shape it, e.g. reasoning off over a router |
+| `ChatCompletions` | decider, verdicter | `/v1/chat/completions` of a hosted model without log-probabilities: a `json_schema` decision with the confidence the model states, and the same verdict |
 | `Voyage` | embedder, reranker | `/v1/embeddings` and `/v1/rerank` |
+
+The `extra` of `verdict_opts` is recorded in the judge's identity: put no secret
+in it. It may not name `model` or `messages`.
+
+### Chat completions: the limits
+
+A confidence that a model states is its own number, not a measurement. So
+`AshAcceptance.Adapters.ChatCompletions` names its instrument,
+`"chat-completions"`, in its identity, and only a band table certified for that
+instrument covers it ([certifying](certifying.md)). Under no such table:
+
+* `drop_at` drops nothing, so more atoms reach stage 4;
+* every judged result is `review`. Its verdicts carry no confidence, so they
+  stay `review` under a table too.
+
+A confidence that is not a number from 0 to 1 stops the judge as a bad
+response. So does a decision that the model refused, did not finish
+(`finish_reason` other than `stop`), or that names another model than the
+configured one. An endpoint that answers an alias with a dated model id needs
+the dated id configured. `extra` goes into the requests of both stages.
+
+The identity also names the endpoint: the host's label (`endpoint: "eu-gateway"`),
+or a SHA-256 of the base URL. It never holds the URL.
+
+A host's own adapter whose confidence is stated by the model should name an
+`"instrument"` in its identity too.
 
 A host writes its own module for any behaviour these do not cover:
 `AshAcceptance.Judge.Embedder`, `Reranker`, `Decider`, `Verdicter`, plus

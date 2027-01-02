@@ -198,10 +198,15 @@ defmodule AshAcceptance.AgentRun.Observe do
 
   defp withholding_key(_type, key) do
     letters = key |> String.downcase() |> String.replace(~r/[^a-z]/, "")
+    verb = String.replace(letters, ~r/ou?t?put/, "")
 
-    if String.jaro_distance(letters, "withholdoutput") >= 0.85,
-      do: "#{inspect(key)} is not an option: did you mean withhold_output?"
+    if near?(verb, "withhold") or near?(verb, "withheld") or
+         (verb != letters and verb in ~w(without hide hides hidden)),
+       do: "#{inspect(key)} is not an option: did you mean withhold_output?"
   end
+
+  # What is left of a key without its "output". `with` and `threshold` are not near.
+  defp near?(verb, word), do: String.jaro_distance(verb, word) >= 0.85
 
   defp missing("tool_called", o),
     do: (blank?(o["target"]) and empty?(o["any_of"])) && "tool_called needs a target or any_of"

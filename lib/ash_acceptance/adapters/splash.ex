@@ -23,7 +23,7 @@ defmodule AshAcceptance.Adapters.Splash do
   @behaviour AshAcceptance.Judge.Decider
   @behaviour AshAcceptance.Judge.Verdicter
 
-  alias AshAcceptance.Adapters.{Http, OpenAICompatible}
+  alias AshAcceptance.Adapters.{Config, Http, OpenAICompatible}
 
   @impl AshAcceptance.Judge.Component
   def configure(opts) do
@@ -33,7 +33,7 @@ defmodule AshAcceptance.Adapters.Splash do
       base = String.trim_trailing(base, "/")
 
       {:ok,
-       %{
+       %Config{
          base_url: base,
          root: String.replace_suffix(base, "/v1", ""),
          model: model,

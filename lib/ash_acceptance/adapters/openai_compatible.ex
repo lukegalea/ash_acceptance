@@ -21,11 +21,16 @@ defmodule AshAcceptance.Adapters.OpenAICompatible do
 
   @verdict_options [:max_tokens, :extra]
 
+  # What a request asks, and of which model: never an option.
+  @asked ["model", "messages"]
+
   @doc """
   Checks verdict options as a host configures them (an adapter's
   `verdict_opts`): a keyword list of `max_tokens` (a positive integer, 600 by
   default) and `extra` (a map merged into the chat body, e.g.
-  `%{"reasoning" => %{"effort" => "none"}}`, so it must encode as JSON). How
+  `%{"reasoning" => %{"effort" => "none"}}`, so it must encode as JSON; it may
+  not name `model` or `messages`). `extra` is recorded in the judge's identity:
+  put no secret in it. How
   often a verdict is asked is the judge's `verdict_attempts`, not an option
   here.
   """
@@ -56,10 +61,16 @@ defmodule AshAcceptance.Adapters.OpenAICompatible do
 
   defp valid_option?({:max_tokens, value}), do: is_integer(value) and value > 0
 
-  defp valid_option?({:extra, value}), do: is_map(value) and match?({:ok, _}, Jason.encode(value))
+  defp valid_option?({:extra, value}) do
+    is_map(value) and not is_struct(value) and match?({:ok, _}, Jason.encode(value)) and
+      not Enum.any?(Map.keys(value), &(to_string(&1) in @asked))
+  end
+
   defp valid_option?(_other), do: false
 
-  defp option_rule(:extra), do: "must be a map that encodes as JSON"
+  defp option_rule(:extra),
+    do: "must be a map that encodes as JSON and names neither model nor messages"
+
   defp option_rule(_positive), do: "must be a positive integer"
 
   @doc """
@@ -78,7 +89,7 @@ defmodule AshAcceptance.Adapters.OpenAICompatible do
   @doc """
   The chat request body for `model` and a verdict `request`, its `"rules"`
   (the cascade's ask-again rules) spelled out after the shortlist. Options:
-  `max_tokens` (600) and `extra` (merged into the body last).
+  `max_tokens` (600) and `extra` (`put_extra/2`).
   """
   @spec verdict_body(String.t(), map(), keyword()) :: map()
   def verdict_body(
@@ -109,7 +120,17 @@ defmodule AshAcceptance.Adapters.OpenAICompatible do
       "temperature" => 0,
       "response_format" => schema(ids)
     }
-    |> Map.merge(Map.new(opts[:extra] || %{}))
+    |> put_extra(opts[:extra])
+  end
+
+  @doc """
+  `body` with `extra` merged into it last, its keys as text. `model` and
+  `messages` stay `body`'s own.
+  """
+  @spec put_extra(map(), map() | nil) :: map()
+  def put_extra(body, extra) do
+    extra = Map.new(extra || %{}, fn {key, value} -> {to_string(key), value} end)
+    Map.merge(body, Map.drop(extra, @asked))
   end
 
   defp atom_content(%{id: id, text: text} = atom) do
@@ -162,16 +183,20 @@ defmodule AshAcceptance.Adapters.OpenAICompatible do
   """
   @spec verdict(map(), map(), keyword()) :: {:ok, map()} | {:error, {atom(), String.t()}}
   def verdict(conf, request, opts \\ []) do
-    with {:ok, response} <-
-           Http.request(conf, %{
-             method: :post,
-             url: conf.base_url <> "/chat/completions",
-             headers: Http.auth(conf[:api_key]),
-             json: verdict_body(conf.model, request, opts),
-             timeout_ms: conf.timeout_ms
-           }) do
-      parse_verdict(response)
-    end
+    with {:ok, response} <- chat(conf, verdict_body(conf.model, request, opts)),
+         do: parse_verdict(response)
+  end
+
+  @doc false
+  # The raw response to one chat request.
+  def chat(conf, body) do
+    Http.request(conf, %{
+      method: :post,
+      url: conf.base_url <> "/chat/completions",
+      headers: Http.auth(Map.get(conf, :api_key)),
+      json: body,
+      timeout_ms: conf.timeout_ms
+    })
   end
 
   @doc "Reads a chat response holding the verdict JSON."
@@ -198,7 +223,7 @@ defmodule AshAcceptance.Adapters.OpenAICompatible do
            Http.request(conf, %{
              method: :get,
              url: conf.base_url <> "/models",
-             headers: Http.auth(conf[:api_key]),
+             headers: Http.auth(Map.get(conf, :api_key)),
              json: nil,
              timeout_ms: conf.timeout_ms
            }) do

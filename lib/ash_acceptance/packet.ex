@@ -715,6 +715,10 @@ defmodule AshAcceptance.Packet do
           escape(by),
           if(table["certified_at"], do: [" at ", escape(table["certified_at"])], else: ""),
           if(table["family"], do: [" for model family ", escape(table["family"])], else: ""),
+          if(table["instrument"],
+            do: [" read by instrument ", escape(table["instrument"])],
+            else: ""
+          ),
           minimum(table),
           ". A judged result it admits is a fact; any other judged result is review.</p>"
         ]

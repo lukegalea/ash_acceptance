@@ -19,7 +19,8 @@ defmodule AshAcceptance.Adapters.Vllm do
   `base_url`, `model_env` or `model`, `api_key_env`, `timeout_ms`,
   `concurrency`, `digest`, `http`; and `verdict_opts`, the options of
   `OpenAICompatible.verdict/3` (`max_tokens`, `extra`; checked by
-  `OpenAICompatible.verdict_options/1`). A router-hosted model that reasons
+  `OpenAICompatible.verdict_options/1`). `extra` is recorded in the identity:
+  put no secret in it. A router-hosted model that reasons
   by default (Claude over OpenRouter) spends the response budget on its
   reasoning and answers no content; turn reasoning off there with
   `verdict_opts: [max_tokens: 1024, extra: %{"reasoning" => %{"effort" => "none"}}]`.
@@ -29,7 +30,7 @@ defmodule AshAcceptance.Adapters.Vllm do
   @behaviour AshAcceptance.Judge.Decider
   @behaviour AshAcceptance.Judge.Verdicter
 
-  alias AshAcceptance.Adapters.{Http, OpenAICompatible}
+  alias AshAcceptance.Adapters.{Config, Http, OpenAICompatible}
 
   @letters ["A", "B", "C"]
   @system "Apply the supplied criterion to the supplied evidence. Choose exactly one listed option. " <>
@@ -42,7 +43,7 @@ defmodule AshAcceptance.Adapters.Vllm do
          {:ok, key} <- api_key(opts),
          {:ok, verdict_opts} <- OpenAICompatible.verdict_options(opts[:verdict_opts] || []) do
       {:ok,
-       %{
+       %Config{
          base_url: String.trim_trailing(base, "/"),
          model: model,
          api_key: key,

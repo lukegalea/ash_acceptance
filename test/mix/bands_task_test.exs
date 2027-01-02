@@ -60,6 +60,13 @@ defmodule Mix.Tasks.AshAcceptanceBandsTest do
     assert AshAcceptance.Bands.certified?(table)
   end
 
+  test "--instrument is written and named", %{out: out} do
+    bands(args(out, ["--instrument", "chat-completions"]))
+    assert_received {:mix_shell, :info, [message]}
+    assert message =~ "(family anthropic/claude-haiku-5.5, instrument chat-completions, minimum"
+    assert {:ok, %{instrument: "chat-completions"}} = AshAcceptance.Bands.load(out)
+  end
+
   test "replaces the file: one file holds one table", %{out: out} do
     bands(args(out, ["--at", "2026-12-18T10:00:00Z"]))
 

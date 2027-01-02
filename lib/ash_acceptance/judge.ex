@@ -133,13 +133,13 @@ defmodule AshAcceptance.Judge do
         nil ->
           {:halt, {:error, Stop.new(name, :not_configured, "no #{name} is configured")}}
 
-        other ->
+        _other ->
           {:halt,
            {:error,
             Stop.new(
               name,
               :invalid_config,
-              "expected {module, opts}, got #{inspect(other, limit: 3)}"
+              "expected {module, opts}, a module and a keyword list"
             )}}
       end
     end)
@@ -329,4 +329,26 @@ defmodule AshAcceptance.Judge do
       "prompts" => AshAcceptance.Cascade.Prompts.versions()
     }
   end
+end
+
+defimpl Inspect, for: AshAcceptance.Judge do
+  import Inspect.Algebra
+
+  # A component and the ledger by their module: how each is configured is redacted.
+  def inspect(judge, opts) do
+    fields =
+      for {key, value} <- judge |> Map.from_struct() |> Enum.sort(),
+          do:
+            {key,
+             if(key in [:ledger | AshAcceptance.Judge.components()],
+               do: module(value),
+               else: value
+             )}
+
+    concat(["#AshAcceptance.Judge<", to_doc(fields, opts), ">"])
+  end
+
+  defp module({module, _config}) when is_atom(module), do: module
+  defp module(nil), do: nil
+  defp module(_other), do: :redacted
 end

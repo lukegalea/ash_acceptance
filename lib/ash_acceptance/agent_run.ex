@@ -103,15 +103,21 @@ defmodule AshAcceptance.AgentRun do
   The run of `attrs` (a map with atom or string keys, see the moduledoc).
   Keys of nested maps are made strings, so a record reads the same however it
   was built, and bytes that are not valid UTF-8 (in a check's output, say) are
-  replaced with U+FFFD. `{:error, problems}` when a required field is missing or
+  replaced with U+FFFD. Two keys of one map that would then be the same key are
+  refused, not merged. `{:error, problems}` when a required field is missing or
   a field has the wrong shape.
   """
   @spec new(map() | keyword()) :: {:ok, t()} | {:error, [String.t()]}
   def new(attrs) when is_list(attrs), do: attrs |> Map.new() |> new()
 
   def new(%{} = attrs) do
-    a = attrs |> stringify() |> valid_text()
+    case attrs |> stringify() |> clean() do
+      {:ok, a} -> build(a)
+      {:error, problem} -> {:error, [problem]}
+    end
+  end
 
+  defp build(a) do
     run = %__MODULE__{
       id: a["id"] && to_string(a["id"]),
       agent: a["agent"] && to_string(a["agent"]),
@@ -265,16 +271,32 @@ defmodule AshAcceptance.AgentRun do
   @doc false
   # `data` with every text in it valid UTF-8. What is valid already is unchanged, so
   # digests over it are too. `new/1` does this; a run struct built by hand has not been
-  # through it.
-  def valid_text(%__MODULE__{} = run), do: struct(run, run |> Map.from_struct() |> valid_text())
-  def valid_text(%{__struct__: _} = struct), do: struct
+  # through it. Raises `ArgumentError` where `new/1` refuses.
+  def valid_text(data) do
+    case clean(data) do
+      {:ok, data} -> data
+      {:error, problem} -> raise ArgumentError, problem
+    end
+  end
 
-  def valid_text(%{} = map),
-    do: Map.new(map, fn {key, value} -> {valid_text(key), valid_text(value)} end)
+  defp clean(data) do
+    {:ok, valid(data)}
+  catch
+    {__MODULE__, :same_keys} ->
+      {:error, "two keys of a map differ only in bytes that are not valid UTF-8"}
+  end
 
-  def valid_text(list) when is_list(list), do: Enum.map(list, &valid_text/1)
-  def valid_text(text) when is_binary(text), do: String.replace_invalid(text)
-  def valid_text(value), do: value
+  defp valid(%__MODULE__{} = run), do: struct(run, run |> Map.from_struct() |> valid())
+  defp valid(%{__struct__: _} = struct), do: struct
+
+  defp valid(%{} = map) do
+    cleaned = Map.new(map, fn {key, value} -> {valid(key), valid(value)} end)
+    if map_size(cleaned) == map_size(map), do: cleaned, else: throw({__MODULE__, :same_keys})
+  end
+
+  defp valid(list) when is_list(list), do: Enum.map(list, &valid/1)
+  defp valid(text) when is_binary(text), do: String.replace_invalid(text)
+  defp valid(value), do: value
 
   defp blank?(value), do: value in [nil, ""]
 end

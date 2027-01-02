@@ -495,7 +495,9 @@ defmodule AshAcceptance.AdaptersTest do
   describe "chat completions" do
     test "reads the stated confidence as the option's probability and the rest split evenly" do
       response = %{
-        "choices" => [%{"message" => %{"content" => ~s({"answer":"contradicts","confidence":0.8})}}]
+        "choices" => [
+          %{"message" => %{"content" => ~s({"answer":"contradicts","confidence":0.8})}}
+        ]
       }
 
       assert {:ok, %{answer: "contradicts", probabilities: p}} =
@@ -507,7 +509,11 @@ defmodule AshAcceptance.AdaptersTest do
 
       assert {:error, {:bad_response, _}} =
                ChatCompletions.parse_decision(
-                 %{"choices" => [%{"message" => %{"content" => ~s({"answer":"maybe","confidence":1})}}]},
+                 %{
+                   "choices" => [
+                     %{"message" => %{"content" => ~s({"answer":"maybe","confidence":1})}}
+                   ]
+                 },
                  ~w(supports contradicts irrelevant)
                )
 

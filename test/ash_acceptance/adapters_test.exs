@@ -61,6 +61,60 @@ defmodule AshAcceptance.AdaptersTest do
                Splash.configure(base_url_env: "AA_TEST_JUDGE_URL", model: "m")
     end
 
+    test "a loaded judge's configuration is redacted when inspected" do
+      System.put_env("AA_TEST_JUDGE_KEY", "the-key")
+      base = [base_url: "http://user:the-key@judge.test/v1", model: "m"]
+      opts = base ++ [api_key_env: "AA_TEST_JUDGE_KEY"]
+      voyage = [api_key_env: "AA_TEST_JUDGE_KEY", zero_day_retention: true]
+
+      for adapter <- [Splash, Vllm, ChatCompletions] do
+        config =
+          AshAcceptance.Test.StubJudge.config(ledger: [token: "the-key"])
+          |> Keyword.merge(
+            embedder: {Voyage, voyage},
+            reranker: {AshAcceptance.Test.StubJudge, token: "the-key"},
+            decider: {adapter, opts},
+            verdicter: {adapter, opts}
+          )
+
+        assert {:ok, judge} = Judge.load(config)
+        assert inspect(judge) =~ "decider: #{inspect(adapter)}"
+
+        for term <- [judge, %{judge: judge}, Judge.component(judge, :decider), judge.embedder] do
+          refute inspect(term, limit: :infinity) =~ "the-key"
+        end
+
+        assert {_, %{api_key: "the-key"}} = Judge.component(judge, :verdicter)
+      end
+
+      assert {:error, stop} =
+               AshAcceptance.Test.StubJudge.config()
+               |> Keyword.put(:decider, {Vllm, %{api_key: "the-key"}})
+               |> Judge.load()
+
+      refute inspect(stop) =~ "the-key"
+    end
+
+    test "a base URL without http or https is refused, and not quoted" do
+      for adapter <- [Splash, Vllm, ChatCompletions] do
+        for bad <- [
+              "judge.test/v1",
+              "judge.test:4000/v1",
+              "ftp://judge.test",
+              "http://",
+              "//judge.test"
+            ] do
+          assert {:error, {:invalid_config, why}} = adapter.configure(base_url: bad, model: "m")
+          assert why =~ "must be an http:// or https:// URL"
+          refute why =~ "judge.test"
+        end
+
+        for good <- ["http://judge.test/v1", "https://judge.test", "HTTPS://judge.test/v1/"] do
+          assert {:ok, _} = adapter.configure(base_url: good, model: "m")
+        end
+      end
+    end
+
     test "an unconfigured adapter is judge unavailable: the load stops" do
       config =
         AshAcceptance.Test.StubJudge.config()
@@ -117,6 +171,39 @@ defmodule AshAcceptance.AdaptersTest do
         refute detail =~ "10.9.8.7"
         refute detail =~ "secret body"
         refute detail =~ "k=v"
+      end
+    end
+
+    test "an answer in another shape is a bad response that is not quoted" do
+      for answer <- [:ok, "SECRET", {:ok, "SECRET"}, {:ok, %{status: "SECRET", body: 1}}, nil] do
+        assert {:error, {:bad_response, detail}} = Http.request(%{http: fn _ -> answer end}, @req)
+        refute detail =~ "SECRET"
+      end
+    end
+
+    test "a failing HTTP function is an error of that decision: the caller lives, nothing is logged" do
+      candidates = for n <- 1..3, do: %{id: "A#{n}", text: "EVIDENCE TEXT"}
+
+      failures = [
+        {fn r -> raise ArgumentError, inspect(r) end, "ArgumentError"},
+        {fn r -> exit({:failed, r}) end, "exit of a tuple"},
+        {fn r -> throw(r) end, "throw of a map"},
+        {fn r -> {:unexpected, r} end, "answered a tuple"},
+        {fn r -> Map.fetch!(%{}, r) end, "KeyError"}
+      ]
+
+      for adapter <- [Splash, Vllm, ChatCompletions], {fun, type} <- failures do
+        {:ok, conf} = adapter.configure(base_url: "http://judge.test/v1", model: "m", http: fun)
+
+        {result, log} =
+          ExUnit.CaptureLog.with_log(fn ->
+            adapter.decide(conf, Prompts.decision("c"), candidates)
+          end)
+
+        assert {:error, {:bad_response, detail}} = result
+        assert detail =~ type
+        refute detail =~ "EVIDENCE"
+        assert log == ""
       end
     end
   end
@@ -493,6 +580,194 @@ defmodule AshAcceptance.AdaptersTest do
   end
 
   describe "chat completions" do
+    # A whole response of model "m", `changes` merged into it or its choice.
+    defp said(content, changes \\ %{}) do
+      {choice, body} = Map.split(changes, ["finish_reason", "message"])
+
+      choice =
+        Map.merge(%{"finish_reason" => "stop", "message" => %{"content" => content}}, choice)
+
+      ok(Map.merge(%{"model" => "m", "choices" => [choice]}, body))
+    end
+
+    defp chat(answer, opts \\ []) do
+      {:ok, conf} =
+        ChatCompletions.configure(
+          [base_url: "http://chat.test/v1", model: "m", http: http(answer)] ++ opts
+        )
+
+      conf
+    end
+
+    defp decided(answer),
+      do:
+        ChatCompletions.decide(chat(answer), Prompts.decision("c"), [
+          %{id: "A1", text: "EVIDENCE TEXT"}
+        ])
+
+    test "a confidence that is not a number from 0 to 1 is a bad response" do
+      huge = String.duplicate("9", 400)
+
+      for bad <- [
+            "95",
+            "1.01",
+            "-0.1",
+            "-1",
+            huge,
+            "-" <> huge,
+            "1e999",
+            ~s("0.9"),
+            "null",
+            "true"
+          ] do
+        log =
+          ExUnit.CaptureLog.capture_log(fn ->
+            assert {:error, {:bad_response, detail}} =
+                     decided(fn _ -> said(~s({"answer":"irrelevant","confidence":#{bad}})) end)
+
+            refute detail =~ "EVIDENCE"
+          end)
+
+        refute log =~ "EVIDENCE"
+      end
+
+      for {stated, p} <- [{"0", 0.0}, {"1", 1.0}, {"1.0", 1.0}, {"0.95", 0.95}, {"0.1", 0.1}] do
+        assert {:ok, [%{answer: "irrelevant", probabilities: probabilities}]} =
+                 decided(fn _ -> said(~s({"answer":"irrelevant","confidence":#{stated}})) end)
+
+        assert probabilities["irrelevant"] === p
+        assert_in_delta Enum.sum(Map.values(probabilities)), 1.0, 1.0e-9
+      end
+    end
+
+    test "an answer that is refused, unfinished or another model's is a bad response in both stages" do
+      request = Prompts.verdict("c", [%{id: "A1", text: "t", image: nil}])
+      decision = ~s({"answer":"supports","confidence":0.9})
+      verdict = ~s({"verdict":"supports","reason":"the heading","cited_ids":["A1"]})
+
+      assert {:ok, _} =
+               decided(fn _ ->
+                 said(decision, %{"message" => %{"content" => decision, "refusal" => nil}})
+               end)
+
+      for {changes, why} <- [
+            {%{"finish_reason" => "length"}, "did not finish"},
+            {%{"finish_reason" => "content_filter"}, "did not finish"},
+            {%{"finish_reason" => nil}, "did not finish"},
+            {%{"model" => "other"}, "names neither the configured model"},
+            {%{"model" => nil}, "names neither the configured model"},
+            {%{"choices" => []}, "no message"}
+          ] do
+        assert {:error, {:bad_response, detail}} = decided(fn _ -> said(decision, changes) end)
+        assert detail =~ why
+
+        assert {:error, {:bad_response, ^detail}} =
+                 ChatCompletions.verdict(chat(fn _ -> said(verdict, changes) end), request)
+      end
+
+      for content <- [decision, verdict, nil] do
+        refused = %{"message" => %{"content" => content, "refusal" => "I cannot."}}
+        assert {:error, {:bad_response, why}} = decided(fn _ -> said("", refused) end)
+        assert why =~ "refused"
+
+        assert {:error, {:bad_response, ^why}} =
+                 ChatCompletions.verdict(chat(fn _ -> said("", refused) end), request)
+      end
+    end
+
+    test "another id is accepted only when the host names it, and the identity records it" do
+      decision = ~s({"answer":"supports","confidence":0.9})
+      verdict = ~s({"verdict":"supports","reason":"the heading","cited_ids":["A1"]})
+      request = Prompts.verdict("c", [%{id: "A1", text: "t", image: nil}])
+
+      ask = fn model, opts ->
+        decide =
+          ChatCompletions.decide(
+            chat(fn _ -> said(decision, %{"model" => model}) end, opts),
+            Prompts.decision("c"),
+            [%{id: "A1", text: "t"}]
+          )
+
+        answer =
+          ChatCompletions.verdict(
+            chat(fn _ -> said(verdict, %{"model" => model}) end, opts),
+            request
+          )
+
+        {elem(decide, 0), elem(answer, 0)}
+      end
+
+      named = [answer_models: ["m-2027-01-01"]]
+      assert ask.("m-2027-01-01", named) == {:ok, :ok}
+      assert ask.("m", named) == {:ok, :ok}
+      assert ask.("m-2027-01-01", []) == {:error, :error}
+      assert ask.("m-2027-02-02", named) == {:error, :error}
+      assert ask.(nil, named) == {:error, :error}
+
+      models = fn _ -> ok(%{"data" => [%{"id" => "m"}]}) end
+      assert {:ok, identity} = ChatCompletions.identity(chat(models, named))
+      assert %{"model" => "m", "answer_models" => ~s(["m-2027-01-01"])} = identity
+      assert {:ok, plain} = ChatCompletions.identity(chat(models))
+      refute Map.has_key?(plain, "answer_models")
+
+      for bad <- ["m-2027-01-01", [nil], [""], [:m], %{}] do
+        assert {:error, {:invalid_config, "answer_models must be a list of model ids"}} =
+                 ChatCompletions.configure(
+                   base_url: "http://x/v1",
+                   model: "m",
+                   answer_models: bad
+                 )
+      end
+    end
+
+    test "extra names neither the model nor the messages, in any adapter" do
+      for adapter <- [ChatCompletions, Vllm],
+          extra <- [%{"model" => "x"}, %{messages: []}, %{model: "x"}] do
+        assert {:error, {:invalid_config, why}} =
+                 adapter.configure(
+                   base_url: "http://x/v1",
+                   model: "m",
+                   verdict_opts: [extra: extra]
+                 )
+
+        assert why =~ "neither model nor messages"
+      end
+
+      body = OpenAICompatible.put_extra(%{"model" => "m"}, %{model: "x", top_p: 1})
+      assert body == %{"model" => "m", "top_p" => 1}
+    end
+
+    test "the identity names the instrument, and the endpoint by its label or a hash" do
+      models = fn _ -> ok(%{"data" => [%{"id" => "m"}]}) end
+
+      identity = fn opts ->
+        {:ok, conf} = ChatCompletions.configure([model: "m", http: http(models)] ++ opts)
+        {:ok, identity} = ChatCompletions.identity(conf)
+        identity
+      end
+
+      assert %{"instrument" => "chat-completions", "endpoint" => "sha256:" <> hash} =
+               plain = identity.(base_url: "http://chat.test/v1")
+
+      assert byte_size(hash) == 64
+      refute inspect(plain) =~ "chat.test"
+
+      # What may hold a credential is not in the hash.
+      assert identity.(base_url: "http://user:pass@chat.test/v1/") == plain
+      assert identity.(base_url: "http://chat.test/v1?key=k") == plain
+      refute identity.(base_url: "http://other.test/v1") == plain
+
+      assert %{"endpoint" => "eu-gateway"} =
+               identity.(base_url: "http://chat.test/v1", endpoint: "eu-gateway")
+
+      for bad <- ["http://chat.test/v1", "user@host", "two words", "", :eu] do
+        assert {:error, {:invalid_config, why}} =
+                 ChatCompletions.configure(base_url: "http://x/v1", model: "m", endpoint: bad)
+
+        assert why =~ "endpoint must be a label"
+      end
+    end
+
     test "reads the stated confidence as the option's probability and the rest split evenly" do
       response = %{
         "choices" => [
@@ -528,7 +803,9 @@ defmodule AshAcceptance.AdaptersTest do
         ChatCompletions.configure(
           base_url: "http://chat.test/v1",
           model: "m",
-          http: http(fn _ -> ok(%{"choices" => [%{"message" => %{"content" => content}}]}) end)
+          endpoint: "eu-gateway",
+          verdict_opts: [extra: %{"reasoning" => %{"effort" => "none"}}],
+          http: http(fn _ -> said(content) end)
         )
 
       assert {:ok, [%{answer: "contradicts"}]} =
@@ -540,6 +817,8 @@ defmodule AshAcceptance.AdaptersTest do
       assert r.url == "http://chat.test/v1/chat/completions"
 
       assert %{
+               "model" => "m",
+               "reasoning" => %{"effort" => "none"},
                "temperature" => 0,
                "response_format" => %{
                  "type" => "json_schema",
@@ -563,9 +842,7 @@ defmodule AshAcceptance.AdaptersTest do
     test "verdict_opts reach the verdict body, and an unset base URL names the variable" do
       answer = %{"verdict" => "supports", "reason" => "the heading", "cited_ids" => ["A1"]}
 
-      reply = fn _ ->
-        ok(%{"choices" => [%{"message" => %{"content" => Jason.encode!(answer)}}]})
-      end
+      reply = fn _ -> said(Jason.encode!(answer)) end
 
       request =
         Prompts.verdict("The list is titled People.", [%{id: "A1", text: "t", image: nil}])

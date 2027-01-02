@@ -1,7 +1,7 @@
 defmodule Mix.Tasks.AshAcceptance.Bands do
   @shortdoc "Writes a certified band table file"
   @moduledoc """
-  `mix ash_acceptance.bands --version V --by NAME --family F --min-confidence P [--at ISO8601] --out FILE`
+  `mix ash_acceptance.bands --version V --by NAME --family F [--instrument I] --min-confidence P [--at ISO8601] --out FILE`
 
   Writes into `--out` the band table a person certifies
   (`AshAcceptance.Bands`): its `version`, who certified it (`--by`, recorded
@@ -20,7 +20,9 @@ defmodule Mix.Tasks.AshAcceptance.Bands do
   this task (a host's review, or its GitHub signing flow), not here.
   `--family` must be the model id the judge's decider and verdicter report
   (their identity `"model"`): `certify --bands` refuses a table certified for
-  another family.
+  another family. `--instrument` is the `"instrument"` those identities name;
+  leave it out when they name none. A table covers only the instrument it was
+  certified with.
 
   `--min-confidence` has no default and the package suggests none: it is the
   number the certification measured, greater than 0 and at most 1. A verdict
@@ -41,6 +43,7 @@ defmodule Mix.Tasks.AshAcceptance.Bands do
     version: :string,
     by: :string,
     family: :string,
+    instrument: :string,
     min_confidence: :float,
     at: :string,
     out: :string
@@ -65,8 +68,8 @@ defmodule Mix.Tasks.AshAcceptance.Bands do
   defp usage,
     do:
       Mix.raise(
-        "usage: mix ash_acceptance.bands --version V --by NAME --family F --min-confidence P " <>
-          "[--at ISO8601] --out FILE"
+        "usage: mix ash_acceptance.bands --version V --by NAME --family F [--instrument I] " <>
+          "--min-confidence P [--at ISO8601] --out FILE"
       )
 
   defp write(opts) do
@@ -75,6 +78,7 @@ defmodule Mix.Tasks.AshAcceptance.Bands do
         "version" => opts[:version],
         "certified_by" => opts[:by],
         "family" => opts[:family],
+        "instrument" => opts[:instrument],
         "min_confidence" => opts[:min_confidence],
         "certified_at" => opts[:at]
       }
@@ -87,6 +91,7 @@ defmodule Mix.Tasks.AshAcceptance.Bands do
 
         Mix.shell().info(
           "ash_acceptance.bands: band table #{table.version} (family #{table.family}, " <>
+            if(table.instrument, do: "instrument #{table.instrument}, ", else: "") <>
             "minimum confidence #{table.min_confidence}) " <>
             "certified by #{table.certified_by}" <>
             if(table.certified_at, do: " at #{table.certified_at}", else: "") <>

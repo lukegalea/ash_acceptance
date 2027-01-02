@@ -8,11 +8,14 @@ defmodule AshAcceptance.Adapters.Http do
 
   An adapter's config may carry `http: fun`, called as `fun.(request)` with
   `%{method:, url:, headers:, json:, timeout_ms:}` and answering
-  `{:ok, %{status: integer, body: term}}` or `{:error, term}`: tests pass a stub
+  `{:ok, %{status: integer, body: term}}` or `{:error, term}` (any other answer is
+  a `:bad_response`, and so is a raise, an exit or a throw in a decision): tests pass a stub
   there, so CI calls no endpoint. Without one, the request goes through `Req`
   (an optional dependency of this package; a host that configures an adapter
   depends on it), with no retry: a failure is a stop, not a second try.
   """
+
+  alias AshAcceptance.Judge
 
   @type request :: %{
           method: :get | :post,
@@ -31,12 +34,51 @@ defmodule AshAcceptance.Adapters.Http do
       {:ok, %{status: status, body: body}} when status in 200..299 ->
         {:ok, body}
 
-      {:ok, %{status: status}} ->
+      {:ok, %{status: status}} when is_integer(status) ->
         {:error, {:http_error, "#{path(request.url)} answered HTTP #{status}"}}
 
       {:error, reason} ->
         {:error, transport(reason, request)}
+
+      other ->
+        {:error,
+         {:bad_response,
+          "the HTTP function answered #{Judge.type(other)}, not a status and body, or an error"}}
     end
+  end
+
+  @doc """
+  Runs `decide` (answering `{:ok, decision}` or `{:error, {reason, detail}}`) for each
+  of `candidates`, `conf.concurrency` at a time: every decision in order, or the first
+  error. A raise, an exit or a throw in one is that decision's `:bad_response`, named by
+  its type: a worker that died would take the caller with it and log its candidate.
+  """
+  @spec decide_each(map(), [map()], (map() -> {:ok, map()} | {:error, {atom(), String.t()}})) ::
+          {:ok, [map()]} | {:error, {atom(), String.t()}}
+  def decide_each(conf, candidates, decide) do
+    candidates
+    |> Task.async_stream(&guarded(decide, &1),
+      max_concurrency: conf.concurrency,
+      timeout: :infinity,
+      ordered: true
+    )
+    |> Enum.reduce_while({:ok, []}, fn
+      {:ok, {:ok, d}}, {:ok, acc} -> {:cont, {:ok, [d | acc]}}
+      {:ok, {:error, _} = error}, _acc -> {:halt, error}
+    end)
+    |> case do
+      {:ok, ds} -> {:ok, Enum.reverse(ds)}
+      error -> error
+    end
+  end
+
+  defp guarded(decide, candidate) do
+    decide.(candidate)
+  rescue
+    e -> {:error, {:bad_response, "the decision failed: #{inspect(e.__struct__)}"}}
+  catch
+    kind, value ->
+      {:error, {:bad_response, "the decision failed: #{kind} of #{Judge.type(value)}"}}
   end
 
   @doc "The value of environment variable `var`, or an error naming the variable (never its value)."
@@ -70,6 +112,24 @@ defmodule AshAcceptance.Adapters.Http do
       value when is_binary(value) and value != "" -> {:ok, value}
       nil -> env(opts[key_env], what, env_opts)
       _other -> {:error, {:invalid_config, "#{key} must be a non-empty string"}}
+    end
+  end
+
+  @doc """
+  The option `base_url`, or the environment variable `base_url_env` names, without its
+  last `/`. One without `http://` or `https://` and a host is refused, and not quoted.
+  """
+  @spec base_url(keyword(), String.t()) :: {:ok, String.t()} | {:error, {atom(), String.t()}}
+  def base_url(opts, what) do
+    with {:ok, base} <- option_or_env(opts, :base_url, :base_url_env, what) do
+      case URI.parse(base) do
+        %URI{scheme: scheme, host: host}
+        when scheme in ["http", "https"] and is_binary(host) and host != "" ->
+          {:ok, String.trim_trailing(base, "/")}
+
+        _other ->
+          {:error, {:invalid_config, "the #{what} must be an http:// or https:// URL"}}
+      end
     end
   end
 

@@ -54,7 +54,7 @@ not a number from 0 to 1, goes to a person, and its reason says so. A prose crit
 under any table. The person who certifies it writes the table as a file:
 
 ```
-mix ash_acceptance.bands --version V --by NAME --family F --min-confidence P [--at ISO8601] --out FILE
+mix ash_acceptance.bands --version V --by NAME --family F [--instrument I] --min-confidence P [--at ISO8601] --out FILE
 ```
 
 and a certifying run names it:
@@ -64,8 +64,8 @@ mix ash_acceptance.certify RUNS_DIR ... --bands FILE
 ```
 
 The file is exactly
-`{"version", "certified_by", "certified_at", "family", "min_confidence"}`
-(`certified_at` optional). `min_confidence` is a number greater than 0 and at
+`{"version", "certified_by", "certified_at", "family", "instrument", "min_confidence"}`
+(`certified_at` and `instrument` optional). `min_confidence` is a number greater than 0 and at
 most 1. It comes from the certification: the package has no default and suggests
 none, a file without one refuses, and a configured `%Bands{}` without one admits
 nothing. The confidence it is compared with is the one the verdicter answers
@@ -76,7 +76,12 @@ stays `review`, whatever the table. `version` and `family` are one word each,
 ISO8601 time (`YYYY-MM-DDTHH:MM:SS` with `Z` or an offset) no later than now.
 `family` is the model id the judge's decider and verdicter report as their
 identity `"model"`: a table certified for another family refuses the compile
-once the judge has read its identities, before anything is judged. A file
+once the judge has read its identities, before anything is judged. `instrument`
+is the `"instrument"` those identities name, one word: how the model's confidence
+was read. A table covers only the instrument it was certified with. One that
+names none covers only adapters that name none (`Splash`, `Vllm`): an existing
+table keeps working with them, with the same record and digests, and needs a new
+certification for any other. A file
 that breaks any of these, names any other key, or does not read at all,
 refuses the compile and nothing is written; `Certify.compile/2`'s `bands:`
 holds a `%Bands{}` struct to the same rules. `--bands` replaces any

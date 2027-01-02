@@ -26,7 +26,7 @@ defmodule AshAcceptance.Adapters.Voyage do
   @behaviour AshAcceptance.Judge.Embedder
   @behaviour AshAcceptance.Judge.Reranker
 
-  alias AshAcceptance.Adapters.Http
+  alias AshAcceptance.Adapters.{Config, Http}
 
   @base "https://api.voyageai.com/v1"
 
@@ -35,7 +35,7 @@ defmodule AshAcceptance.Adapters.Voyage do
     with :ok <- zero_day(opts),
          {:ok, key} <- Http.env(opts[:api_key_env], "Voyage API key") do
       {:ok,
-       %{
+       %Config{
          base_url: opts |> Keyword.get(:base_url, @base) |> String.trim_trailing("/"),
          model: opts[:model],
          api_key: key,

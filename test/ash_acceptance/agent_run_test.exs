@@ -576,7 +576,8 @@ defmodule AshAcceptance.AgentRunTest do
 
     test "a misspelt withhold_output is a problem of the criterion, and shows no output" do
       for key <- ~w(withold_output withhold-output withholdOutput Withhold_Output withhold
-                    withheld_output withhold_ouput with_output) do
+                    withheld_output withhold_ouput withheld witheld_output
+                    hide_output hidden_output output_withheld outputWithheld without_output) do
         assert [problem] = Observe.problems(%{"type" => "probe", key => true})
         assert problem =~ "did you mean withhold_output?"
 
@@ -608,6 +609,10 @@ defmodule AshAcceptance.AgentRunTest do
     end
 
     test "a host's own keys on an observation are not problems" do
+      for key <- ~w(with_output threshold_output output_threshold output hold width hidden) do
+        assert Observe.problems(%{"type" => "probe", key => true}) == [], key
+      end
+
       own = %{"command" => "mix test", "env" => ["A"], "sandbox" => %{"check" => "x"}}
       assert Observe.problems(Map.put(own, "type", "probe")) == []
       assert Observe.problems(%{"type" => "test", "env" => ["A"], "output" => "x"}) == []
@@ -649,6 +654,22 @@ defmodule AshAcceptance.AgentRunTest do
         assert map_size(v["evidence"]) == 1
         assert Jason.encode!(v)
         assert AgentRun.digest(run)
+      end
+    end
+
+    test "keys of one map that differ only in invalid bytes are refused, not merged" do
+      for keys <- [["a" <> <<0xFF>>, "a" <> <<0xFE>>], ["a\uFFFD", "a" <> <<0xFF>>]] do
+        results = Map.new(keys, &{&1, 1})
+        check = %{"id" => "c", "kind" => "test", "exit" => 1, "results" => [results]}
+
+        attrs = %{"id" => "r", "agent" => "a", "status" => "completed", "checks" => [check]}
+        assert {:error, [problem]} = AgentRun.new(attrs)
+        assert problem =~ "two keys of a map differ only in bytes that are not valid UTF-8"
+
+        # A struct built by hand is refused where it is read.
+        assert_raise ArgumentError, ~r/two keys of a map/, fn ->
+          Atoms.of(%{run() | checks: [check]})
+        end
       end
     end
 

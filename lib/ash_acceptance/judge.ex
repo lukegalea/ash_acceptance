@@ -133,13 +133,13 @@ defmodule AshAcceptance.Judge do
         nil ->
           {:halt, {:error, Stop.new(name, :not_configured, "no #{name} is configured")}}
 
-        other ->
+        _other ->
           {:halt,
            {:error,
             Stop.new(
               name,
               :invalid_config,
-              "expected {module, opts}, got #{inspect(other, limit: 3)}"
+              "expected {module, opts}, a module and a keyword list"
             )}}
       end
     end)
@@ -241,8 +241,7 @@ defmodule AshAcceptance.Judge do
 
         {:ok, other} ->
           {:halt,
-           {:error,
-            Stop.new(name, :bad_response, "identity answered #{inspect(other, limit: 3)}")}}
+           {:error, Stop.new(name, :bad_response, "identity answered #{type(other)}, not a map")}}
 
         {:error, stop} ->
           {:halt, {:error, stop}}
@@ -253,7 +252,8 @@ defmodule AshAcceptance.Judge do
   @doc """
   Runs `fun` (a component's call) under the judge's timeout: `{:ok, value}`
   for `{:ok, value}`, else `{:error, %Stop{stage: stage}}`, for an error, a
-  timeout, an exit or a raise.
+  timeout, an exit or a raise. What was thrown, or answered in another shape, is
+  named by its type and never quoted.
   """
   @spec call(t(), atom(), (-> term())) :: {:ok, term()} | {:error, Stop.t()}
   def call(%__MODULE__{timeout_ms: timeout}, stage, fun) do
@@ -283,14 +283,14 @@ defmodule AshAcceptance.Judge do
          Stop.new(
            stage,
            :bad_response,
-           "answered #{inspect(other, limit: 3, printable_limit: 80)}"
+           "answered #{type(other)}, not {:ok, value} or {:error, {reason, detail}}"
          )}
 
       {:ok, {:raised, e}} ->
         {:error, Stop.new(stage, :raised, raised(e))}
 
-      {:exit, reason} ->
-        {:error, Stop.new(stage, :raised, "exited: #{inspect(reason, limit: 3)}")}
+      {:exit, _reason} ->
+        {:error, Stop.new(stage, :raised, "its process exited")}
 
       nil ->
         {:error, Stop.new(stage, :timeout, "no answer within #{timeout} ms")}
@@ -298,7 +298,18 @@ defmodule AshAcceptance.Judge do
   end
 
   defp raised(%{__exception__: true} = e), do: "#{inspect(e.__struct__)}"
-  defp raised(other), do: inspect(other, limit: 3, printable_limit: 80)
+  defp raised({kind, value}), do: "#{kind} of #{type(value)}"
+
+  @doc false
+  # What kind of term an unexpected value is. Never the value: it may hold evidence.
+  def type(%module{}), do: "a #{inspect(module)}"
+  def type(value) when is_map(value), do: "a map"
+  def type(value) when is_list(value), do: "a list"
+  def type(value) when is_tuple(value), do: "a tuple"
+  def type(value) when is_bitstring(value), do: "text or bytes"
+  def type(value) when is_atom(value), do: "an atom"
+  def type(value) when is_number(value), do: "a number"
+  def type(_other), do: "another term"
 
   @doc "The module and config of `component`."
   @spec component(t(), atom()) :: {module(), term()}
@@ -329,4 +340,26 @@ defmodule AshAcceptance.Judge do
       "prompts" => AshAcceptance.Cascade.Prompts.versions()
     }
   end
+end
+
+defimpl Inspect, for: AshAcceptance.Judge do
+  import Inspect.Algebra
+
+  # A component and the ledger by their module: how each is configured is redacted.
+  def inspect(judge, opts) do
+    fields =
+      for {key, value} <- judge |> Map.from_struct() |> Enum.sort(),
+          do:
+            {key,
+             if(key in [:ledger | AshAcceptance.Judge.components()],
+               do: module(value),
+               else: value
+             )}
+
+    concat(["#AshAcceptance.Judge<", to_doc(fields, opts), ">"])
+  end
+
+  defp module({module, _config}) when is_atom(module), do: module
+  defp module(nil), do: nil
+  defp module(_other), do: :redacted
 end

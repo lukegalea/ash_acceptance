@@ -19,7 +19,8 @@ defmodule AshAcceptance.Adapters.Vllm do
   `base_url`, `model_env` or `model`, `api_key_env`, `timeout_ms`,
   `concurrency`, `digest`, `http`; and `verdict_opts`, the options of
   `OpenAICompatible.verdict/3` (`max_tokens`, `extra`; checked by
-  `OpenAICompatible.verdict_options/1`). A router-hosted model that reasons
+  `OpenAICompatible.verdict_options/1`). `extra` is recorded in the identity:
+  put no secret in it. A router-hosted model that reasons
   by default (Claude over OpenRouter) spends the response budget on its
   reasoning and answers no content; turn reasoning off there with
   `verdict_opts: [max_tokens: 1024, extra: %{"reasoning" => %{"effort" => "none"}}]`.
@@ -29,7 +30,7 @@ defmodule AshAcceptance.Adapters.Vllm do
   @behaviour AshAcceptance.Judge.Decider
   @behaviour AshAcceptance.Judge.Verdicter
 
-  alias AshAcceptance.Adapters.{Http, OpenAICompatible}
+  alias AshAcceptance.Adapters.{Config, Http, OpenAICompatible}
 
   @letters ["A", "B", "C"]
   @system "Apply the supplied criterion to the supplied evidence. Choose exactly one listed option. " <>
@@ -37,13 +38,13 @@ defmodule AshAcceptance.Adapters.Vllm do
 
   @impl AshAcceptance.Judge.Component
   def configure(opts) do
-    with {:ok, base} <- Http.option_or_env(opts, :base_url, :base_url_env, "vLLM base URL"),
+    with {:ok, base} <- Http.base_url(opts, "vLLM base URL"),
          {:ok, model} <- Http.option_or_env(opts, :model, :model_env, "vLLM model"),
          {:ok, key} <- api_key(opts),
          {:ok, verdict_opts} <- OpenAICompatible.verdict_options(opts[:verdict_opts] || []) do
       {:ok,
-       %{
-         base_url: String.trim_trailing(base, "/"),
+       %Config{
+         base_url: base,
          model: model,
          api_key: key,
          timeout_ms: opts[:timeout_ms] || 120_000,
@@ -99,20 +100,7 @@ defmodule AshAcceptance.Adapters.Vllm do
   def decide(conf, request, candidates) do
     ids = Enum.map(request["options"], & &1["id"])
 
-    candidates
-    |> Task.async_stream(&decide_one(conf, request, ids, &1),
-      max_concurrency: conf.concurrency,
-      timeout: :infinity,
-      ordered: true
-    )
-    |> Enum.reduce_while({:ok, []}, fn
-      {:ok, {:ok, d}}, {:ok, acc} -> {:cont, {:ok, [d | acc]}}
-      {:ok, {:error, _} = error}, _acc -> {:halt, error}
-    end)
-    |> case do
-      {:ok, ds} -> {:ok, Enum.reverse(ds)}
-      error -> error
-    end
+    Http.decide_each(conf, candidates, &decide_one(conf, request, ids, &1))
   end
 
   defp decide_one(conf, request, ids, candidate) do

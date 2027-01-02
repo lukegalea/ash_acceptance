@@ -8,7 +8,7 @@ defmodule AshAcceptance.Cascade do
   | 0 filter | the atoms whose run, locale, step, persona and surface fit; locale and step are decided here, never by a model | the caller (`AshAcceptance.Compile`), deterministic |
   | 1 recall | the top `recall_k` atoms: BM25 and embedding cosine, fused | `AshAcceptance.Cascade.Lexical` and the `Embedder` |
   | 2 rerank | order them; keep `decide_k` | the `Reranker` |
-  | 3 decide | one supports / contradicts / irrelevant answer per atom, with probabilities; an `irrelevant` at `drop_at` or more is dropped | the `Decider`, text only |
+  | 3 decide | one supports / contradicts / irrelevant answer per atom, with probabilities; an `irrelevant` at `drop_at` or more is dropped (`AshAcceptance.Bands.drops?/2`) | the `Decider`, text only |
   | 4 verdict | a written reason over the shortlist (`shortlist_k`), figures with their transcription, citing shortlisted ids only | the `Verdicter` |
 
   Every stage-3 decision and the stage-4 verdict is written to the ledger
@@ -250,11 +250,14 @@ defmodule AshAcceptance.Cascade do
     with {:ok, answers} <-
            Judge.call(judge, :decider, fn -> module.decide(conf, request, candidates) end),
          :ok <- valid_decisions(answers, length(atoms)) do
+      drops? = Bands.drops?(judge.band_table, judge.identities[:decider])
+
       decisions =
         atoms
         |> Enum.zip(answers)
         |> Map.new(fn {atom, %{answer: answer, probabilities: p}} ->
-          dropped? = answer == "irrelevant" and (p["irrelevant"] || 0) >= judge.drop_at
+          dropped? =
+            drops? and answer == "irrelevant" and (p["irrelevant"] || 0) >= judge.drop_at
 
           {atom.id,
            %{answer: answer, probabilities: p, band: if(dropped?, do: "dropped", else: "kept")}}
@@ -351,7 +354,7 @@ defmodule AshAcceptance.Cascade do
       confidence = if settled.verdict == settled.model_verdict, do: settled.confidence
 
       {band, table_version, band_reason} =
-        Bands.band(settled.verdict, settled.cited, decided, judge.band_table,
+        band(judge, settled, decided,
           confidence: confidence,
           never_admit: (ctx[:never_admit] || false) or settled.flagged
         )
@@ -765,6 +768,19 @@ defmodule AshAcceptance.Cascade do
            | stage: :ledger,
              reason: if(stop.reason in [:timeout, :raised], do: stop.reason, else: :record_failed)
          }}
+    end
+  end
+
+  # A table certified for another model or instrument admits nothing here (a compile
+  # under one has already refused).
+  defp band(judge, settled, decided, opts) do
+    case Bands.admits(judge.band_table, judge.identities) do
+      :ok ->
+        Bands.band(settled.verdict, settled.cited, decided, judge.band_table, opts)
+
+      {:error, why} ->
+        {band, nil, nil} = Bands.band(settled.verdict, settled.cited, decided, nil, opts)
+        {band, nil, if(band == :review, do: why)}
     end
   end
 

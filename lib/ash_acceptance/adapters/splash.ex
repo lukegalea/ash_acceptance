@@ -23,17 +23,15 @@ defmodule AshAcceptance.Adapters.Splash do
   @behaviour AshAcceptance.Judge.Decider
   @behaviour AshAcceptance.Judge.Verdicter
 
-  alias AshAcceptance.Adapters.{Http, OpenAICompatible}
+  alias AshAcceptance.Adapters.{Config, Http, OpenAICompatible}
 
   @impl AshAcceptance.Judge.Component
   def configure(opts) do
-    with {:ok, base} <- Http.option_or_env(opts, :base_url, :base_url_env, "Splash base URL"),
+    with {:ok, base} <- Http.base_url(opts, "Splash base URL"),
          {:ok, model} <- Http.option_or_env(opts, :model, :model_env, "Splash model"),
          {:ok, key} <- api_key(opts) do
-      base = String.trim_trailing(base, "/")
-
       {:ok,
-       %{
+       %Config{
          base_url: base,
          root: String.replace_suffix(base, "/v1", ""),
          model: model,
@@ -56,22 +54,8 @@ defmodule AshAcceptance.Adapters.Splash do
   def identity(conf), do: OpenAICompatible.identity(conf, "splash")
 
   @impl AshAcceptance.Judge.Decider
-  def decide(conf, request, candidates) do
-    candidates
-    |> Task.async_stream(&decide_one(conf, request, &1),
-      max_concurrency: conf.concurrency,
-      timeout: :infinity,
-      ordered: true
-    )
-    |> Enum.reduce_while({:ok, []}, fn
-      {:ok, {:ok, d}}, {:ok, acc} -> {:cont, {:ok, [d | acc]}}
-      {:ok, {:error, _} = error}, _acc -> {:halt, error}
-    end)
-    |> case do
-      {:ok, ds} -> {:ok, Enum.reverse(ds)}
-      error -> error
-    end
-  end
+  def decide(conf, request, candidates),
+    do: Http.decide_each(conf, candidates, &decide_one(conf, request, &1))
 
   defp decide_one(conf, request, %{id: id, text: text}) do
     body = %{

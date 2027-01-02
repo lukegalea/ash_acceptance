@@ -154,6 +154,13 @@ defmodule AshAcceptance.BandsTest do
       assert Bands.record(table) == valid()
       assert Bands.to_json(table) == valid()
 
+      # instrument is optional, and recorded only when named.
+      named = Map.put(valid(), "instrument", "chat-completions")
+      File.write!(path, Jason.encode!(named))
+      assert {:ok, %Bands{instrument: "chat-completions"} = table} = Bands.load(path, now: @now)
+      assert Bands.record(table) == named
+      assert Bands.to_json(table) == named
+
       # certified_at is optional.
       File.write!(path, Jason.encode!(Map.delete(valid(), "certified_at")))
       assert {:ok, %Bands{certified_at: nil}} = Bands.load(path, now: @now)
@@ -175,6 +182,9 @@ defmodule AshAcceptance.BandsTest do
         {Map.put(valid(), "version", "bt 1"), "must be one word"},
         {Map.put(valid(), "version", "\u200B"), "must be one word"},
         {Map.put(valid(), "family", "claude haiku"), "must be one word"},
+        {Map.put(valid(), "instrument", "chat completions"), "must be one word"},
+        {Map.put(valid(), "instrument", ""), "must be one word"},
+        {Map.put(valid(), "instrument", nil), "instrument must be text"},
         {Map.put(valid(), "certified_by", "Hari "), "must be one line of text"},
         {Map.put(valid(), "certified_by", "Hari\nash_acceptance.certify: 9 met"),
          "must be one line of text"},
@@ -230,6 +240,43 @@ defmodule AshAcceptance.BandsTest do
 
       assert {:error, _} =
                Bands.judged_by_family(%{@table | family: nil}, identities("stub", "stub"))
+    end
+
+    test "a table covers only the instrument it was certified with, and none only none" do
+      with_instruments = fn decider, verdicter ->
+        "stub"
+        |> identities("stub")
+        |> put_in([:decider, "instrument"], decider)
+        |> put_in([:verdicter, "instrument"], verdicter)
+      end
+
+      named = %{@table | instrument: "stated"}
+      assert Bands.judged_by_family(named, with_instruments.("stated", "stated")) == :ok
+      assert Bands.judged_by_family(@table, with_instruments.(nil, nil)) == :ok
+
+      for {table, decider, verdicter} <- [
+            {@table, "stated", "stated"},
+            {@table, nil, "stated"},
+            {named, nil, nil},
+            {named, "stated", nil},
+            {named, "other", "stated"}
+          ] do
+        assert {:error, why} =
+                 Bands.judged_by_family(table, with_instruments.(decider, verdicter))
+
+        assert why =~ "covers only the instrument it was certified with"
+        assert Bands.admits(table, with_instruments.(decider, verdicter)) == {:error, why}
+      end
+
+      assert {:error, why} = Bands.judged_by_family(@table, with_instruments.("stated", nil))
+
+      assert why =~
+               ~s(certified for no instrument, but the judge's decider names instrument "stated")
+
+      # A configured table without a family is held to the instrument.
+      no_family = %{@table | family: nil}
+      assert Bands.admits(no_family, with_instruments.(nil, nil)) == :ok
+      assert {:error, _} = Bands.admits(no_family, with_instruments.("stated", "stated"))
     end
 
     test "with no certified table there is nothing to match" do

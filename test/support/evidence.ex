@@ -301,11 +301,14 @@ defmodule AshAcceptance.Test.StubJudge do
     with :ok <- fail(conf, :identity),
          do:
            {:ok,
-            %{
-              "model" => conf[:model] || "stub",
-              "digest" => conf[:reports_digest],
-              "runtime" => "stub"
-            }}
+            Map.merge(
+              %{
+                "model" => conf[:model] || "stub",
+                "digest" => conf[:reports_digest],
+                "runtime" => "stub"
+              },
+              if(conf[:instrument], do: %{"instrument" => conf[:instrument]}, else: %{})
+            )}
   end
 
   @impl AshAcceptance.Judge.Embedder

@@ -115,12 +115,26 @@
   without them: `certified_by` is what the signed candidate says admitted
   its judged results. `--family` is the model id the judge's decider and
   verdicter report; certify refuses a table certified for another family.
+  `--instrument` is the `"instrument"` their identities name, if they name one
+  (`AshAcceptance.Adapters.ChatCompletions`: `chat-completions`): a table covers
+  only the instrument it was certified with, and one without covers only
+  adapters that name none. Never add an instrument to an existing table: it
+  needs its own certification.
   `--min-confidence` is the least verdict confidence the certification measured
   as safe to admit: ask the person for it, never supply one. A verdict below it,
   or with no confidence, goes to a person.
 - A verdicter of your own answers `confidence:` only when its instrument measures
   one (a number from 0 to 1). Without it no certified table admits its verdicts;
-  never fill in a made-up number.
+  never fill in a made-up number. An adapter of your own whose confidence is
+  stated by the model names an `"instrument"` in its `identity/1`.
+- `verdict_opts: [extra: ...]` is recorded in the judge's identity: put no secret
+  in it. It may not name `model` or `messages`. Name an endpoint with the
+  `endpoint` label of `AshAcceptance.Adapters.ChatCompletions`, never by its URL.
+- When an endpoint answers a model alias with a dated id, name that id in the
+  `answer_models` of `AshAcceptance.Adapters.ChatCompletions`. A changed list needs a
+  new certification of the band table.
+- Give `AshAcceptance.AgentRun.Judged` a judge that went through
+  `AshAcceptance.Judge.ready/1`: a band table admits nothing from one that did not.
 - `AshAcceptance.Gate.check/2` reads a candidate only. Waive an `insufficient`
   criterion only with a written reason. `review`, `not_met` and `unreachable`
   cannot be waived.

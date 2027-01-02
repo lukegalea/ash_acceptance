@@ -66,7 +66,9 @@ defmodule AshAcceptance.Cascade do
   search does not read it as none found (`AshAcceptance.Verdict`,
   `AshAcceptance.Review`): it is a review item. Every ask is recorded: a stage-4 result (in the
   candidate) and its ledger entry carry `attempts` and `asks` (each ask's
-  `verdict`, `cited_ids`, `reason` and `malformed` kinds, in order), and a
+  `verdict`, `cited_ids`, `reason`, `malformed` kinds and `system`, in order;
+  `system` names the system text that was sent, `"journey"` or `"agent"`,
+  `Prompts.verdict_system/1`, as the prompt version covers both), and a
   criterion's reason naming a judged result or a contradiction says
   `(verdict after N asks)` (`AshAcceptance.Verdict`).
 
@@ -398,8 +400,8 @@ defmodule AshAcceptance.Cascade do
 
   # Asks the verdicter, and asks a malformed answer again with the rules it broke
   # spelled out, up to the judge's `verdict_attempts` asks in all. `{:ok, asks}`:
-  # every ask, in order (`%{"verdict", "cited_ids", "reason", "malformed"}`), the last
-  # well-formed or the last allowed; or the stop of a call that failed, or of an
+  # every ask, in order (`%{"verdict", "cited_ids", "reason", "malformed", "system"}`), the
+  # last well-formed or the last allowed; or the stop of a call that failed, or of an
   # answer still unparsable at the last ask.
   defp ask(judge, claim, items, ids, asks, source) do
     {module, conf} = Judge.component(judge, :verdicter)
@@ -416,7 +418,8 @@ defmodule AshAcceptance.Cascade do
             "verdict" => a.verdict,
             "cited_ids" => a.cited_ids,
             "reason" => a.reason,
-            "malformed" => malformed(a, ids, judge.verdict_min_reason)
+            "malformed" => malformed(a, ids, judge.verdict_min_reason),
+            "system" => Atom.to_string(source)
           }
           |> put_present("confidence", Bands.confidence(a[:confidence]))
 
@@ -426,6 +429,7 @@ defmodule AshAcceptance.Cascade do
             "cited_ids" => [],
             "reason" => nil,
             "malformed" => ["unparsable"],
+            "system" => Atom.to_string(source),
             "error" => detail
           }
 

@@ -102,14 +102,15 @@ defmodule AshAcceptance.AgentRun do
   @doc """
   The run of `attrs` (a map with atom or string keys, see the moduledoc).
   Keys of nested maps are made strings, so a record reads the same however it
-  was built. `{:error, problems}` when a required field is missing or a field
-  has the wrong shape.
+  was built, and bytes that are not valid UTF-8 (in a check's output, say) are
+  replaced with U+FFFD. `{:error, problems}` when a required field is missing or
+  a field has the wrong shape.
   """
   @spec new(map() | keyword()) :: {:ok, t()} | {:error, [String.t()]}
   def new(attrs) when is_list(attrs), do: attrs |> Map.new() |> new()
 
   def new(%{} = attrs) do
-    a = stringify(attrs)
+    a = attrs |> stringify() |> valid_text()
 
     run = %__MODULE__{
       id: a["id"] && to_string(a["id"]),
@@ -207,6 +208,7 @@ defmodule AshAcceptance.AgentRun do
     |> Map.from_struct()
     |> then(fn m -> if is_nil(m.state), do: Map.delete(m, :state), else: m end)
     |> stringify()
+    |> valid_text()
   end
 
   @doc "The SHA-256 of the run's canonical JSON: its evidence digest."
@@ -259,6 +261,20 @@ defmodule AshAcceptance.AgentRun do
     do: Atom.to_string(atom)
 
   def stringify(value), do: value
+
+  @doc false
+  # `data` with every text in it valid UTF-8. What is valid already is unchanged, so
+  # digests over it are too. `new/1` does this; a run struct built by hand has not been
+  # through it.
+  def valid_text(%__MODULE__{} = run), do: struct(run, run |> Map.from_struct() |> valid_text())
+  def valid_text(%{__struct__: _} = struct), do: struct
+
+  def valid_text(%{} = map),
+    do: Map.new(map, fn {key, value} -> {valid_text(key), valid_text(value)} end)
+
+  def valid_text(list) when is_list(list), do: Enum.map(list, &valid_text/1)
+  def valid_text(text) when is_binary(text), do: String.replace_invalid(text)
+  def valid_text(value), do: value
 
   defp blank?(value), do: value in [nil, ""]
 end

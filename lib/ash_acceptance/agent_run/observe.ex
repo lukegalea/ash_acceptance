@@ -26,7 +26,7 @@ defmodule AshAcceptance.AgentRun.Observe do
   | `compile` | the compile check exited 0, with at most `max_warnings` warnings (default 0, when counted) | `check`, `attested` |
   | `test` | the test check exited 0, with no failure and at least `min_tests` tests | `check`, `min_tests`, `attested` |
   | `exunit` | the named ExUnit test passed: the one `file::test name` of `test`, or every one tagged `ac` | `suite`, `test` or `ac`, `check`, `attested` |
-  | `probe` | the probe exited `exit` (default 0), its output including `output_includes` | `check`, `exit`, `output_includes`, `attested` |
+  | `probe` | the probe exited `exit` (default 0), its output including `output_includes` | `check`, `exit`, `output_includes`, `withhold_output`, `attested` |
   | `locator` | its answer includes every `expected` text, or matches `matches` | `expected` or `matches` |
   | `footprint` | every changed path is under `within`, none under `never`, at most `max_files` | `within`, `never`, `max_files` |
   | `state_unchanged` | every record `keys` selects (every record, without `keys`) is the same after the step as before it | `keys` |
@@ -53,6 +53,32 @@ defmodule AshAcceptance.AgentRun.Observe do
   `:ci_jobs` and attests every check with `Attestation.of/3`. A host that needs
   a docs-lint job not to attest a `test` check reads its runs through a mission
   producer, not an observation.
+
+  ## What a probe printed
+
+  The reason of a probe that did not hold quotes the end of what the probe
+  printed, so an agent's repair turn says what went wrong: at most 400
+  characters and 1,600 bytes of it, on one line (a newline is written `\\n`),
+  with control, format and blank characters removed, between quotation marks and
+  labelled as untrusted program output. Double quotation marks inside it, curly
+  and full-width ones too, are escaped with a backslash.
+
+  **It is not redacted.** What a probe prints is copied into the fact's reason
+  and from there into the criterion's reasons, the review packet and whatever
+  the host builds from them (a repair turn, a stored verdict). A probe must not
+  print a secret or personal data.
+
+  `"withhold_output" => true` on the observation keeps the probe's output, and
+  the text `output_includes` looks for, out of the reason, which then says that
+  the output is withheld. Use it for a check whose content the agent must not
+  see. The partition is the same with it and without it. It covers the reason
+  only: the run's `checks` and the check's atom still hold the output, as
+  evidence, and a judged criterion over the same run reads it. It is part of the
+  criterion, so adding it changes the criterion's hash.
+
+  A misspelling of it (`withold_output`), and `withhold_output` on any other
+  kind, is a problem of the criterion. Other keys the package does not know are
+  ignored: a host may keep its own on an observation.
 
   ## One ExUnit test
 
@@ -145,13 +171,37 @@ defmodule AshAcceptance.AgentRun.Observe do
           (type in ~w(compile test exunit probe) and
              not (is_nil(o["attested"]) or is_boolean(o["attested"]))) &&
             "attested must be true or false",
+          (type == "probe" and
+             not (is_nil(o["withhold_output"]) or is_boolean(o["withhold_output"]))) &&
+            "withhold_output must be true or false",
           missing(type, o)
         ]
         |> Enum.filter(&is_binary/1)
+        |> Kernel.++(withholding(type, o))
     end
   end
 
   def problems(other), do: ["an observation must be a map (got #{inspect(other)})"]
+
+  # A criterion that means to withhold an output and does not is found here, not when the
+  # output is shown. Any other key the package does not know is the host's own.
+  defp withholding(type, o) do
+    for key <- o |> Map.keys() |> Enum.sort(),
+        problem = withholding_key(type, key),
+        do: problem
+  end
+
+  defp withholding_key("probe", "withhold_output"), do: nil
+
+  defp withholding_key(type, "withhold_output"),
+    do: "withhold_output is an option of probe, not of #{type}"
+
+  defp withholding_key(_type, key) do
+    letters = key |> String.downcase() |> String.replace(~r/[^a-z]/, "")
+
+    if String.jaro_distance(letters, "withholdoutput") >= 0.85,
+      do: "#{inspect(key)} is not an option: did you mean withhold_output?"
+  end
 
   defp missing("tool_called", o),
     do: (blank?(o["target"]) and empty?(o["any_of"])) && "tool_called needs a target or any_of"
@@ -270,6 +320,7 @@ defmodule AshAcceptance.AgentRun.Observe do
   @spec evaluate(String.t(), non_neg_integer(), map(), AgentRun.t()) :: Fact.t()
   def evaluate(criterion, n, observation, %AgentRun{} = run) do
     o = AgentRun.stringify(observation)
+    run = AgentRun.valid_text(run)
 
     {partition, reason, keys} =
       case problems(o) do
@@ -686,38 +737,74 @@ defmodule AshAcceptance.AgentRun.Observe do
 
     cond do
       c["exit"] != want ->
-        {:out, "probe #{c["id"]} exited #{c["exit"]}, expected #{want}" <> probe_output(c), key}
+        {:out, "probe #{c["id"]} exited #{c["exit"]}, expected #{want}" <> printed(o, c), key}
 
       is_binary(includes) and not is_binary(c["output"]) ->
         {:unknown, "probe #{c["id"]} recorded no output", key}
 
       is_binary(includes) and not String.contains?(c["output"], includes) ->
-        {:out,
-         "probe #{c["id"]}'s output does not include #{inspect(includes)}" <> probe_output(c),
-         key}
+        wanted = if o["withhold_output"], do: "the expected text", else: inspect(includes)
+
+        {:out, "probe #{c["id"]}'s output does not include #{wanted}" <> printed(o, c), key}
 
       true ->
         {:in, "probe #{c["id"]} exited #{want}", key}
     end
   end
 
-  # A failed probe's reason carries the tail of what it printed, bounded: the repair
-  # turn is built from reasons, and "exited 1" alone does not say what went wrong.
-  @probe_output_chars 400
+  # What a failed probe's reason says of what it printed: the repair turn is built from
+  # reasons, and "exited 1" alone does not say what went wrong. The label and the closing
+  # note stand on both sides of the quoted text, and nothing inside it can end the quotes.
+  defp printed(%{"withhold_output" => true}, _c), do: " (its output is withheld)"
 
-  defp probe_output(c) do
-    with out when is_binary(out) <- c["output"],
-         out = String.trim(out),
-         true <- out != "" do
-      if String.length(out) <= @probe_output_chars do
-        ": " <> out
-      else
-        ": …" <> String.slice(out, -@probe_output_chars, @probe_output_chars)
-      end
-    else
-      _ -> ""
+  defp printed(_o, c) do
+    case excerpt(c["output"]) do
+      "" -> ""
+      text -> ~s( (untrusted program output: "#{text}" end of program output\))
     end
   end
+
+  @excerpt_chars 400
+  @excerpt_bytes 1_600
+
+  # Control and format characters but the newline, line and paragraph separators,
+  # variation selectors, and letters that are drawn as nothing.
+  @unseen ~r/[^\P{Cc}\n]|\p{Cf}|[\x{2028}\x{2029}\x{034F}\x{180B}-\x{180D}\x{180F}\x{FE00}-\x{FE0F}\x{E0100}-\x{E01EF}\x{115F}\x{1160}\x{2800}\x{3164}\x{FFA0}]/u
+
+  # Double quotation marks: straight, curly, primes written as quotes, full-width.
+  @quotes ~r/["\x{201C}-\x{201F}\x{301D}-\x{301F}\x{FF02}]/u
+
+  # The end of `output` as one line of valid UTF-8. Bounded in bytes too: a character
+  # may carry any number of combining marks.
+  defp excerpt(output) when is_binary(output) do
+    text =
+      output
+      |> String.replace_invalid()
+      |> String.replace(~r/\r\n?/, "\n")
+      |> String.replace("\t", " ")
+      |> String.replace(@unseen, "")
+      |> String.trim()
+
+    tail = text |> last_bytes(@excerpt_bytes) |> String.slice(-@excerpt_chars..-1//1)
+    cut = if byte_size(tail) < byte_size(text), do: "…", else: ""
+
+    cut <>
+      (tail
+       |> String.replace("\\", "\\\\")
+       |> String.replace(@quotes, "\\\\\\0")
+       |> String.replace("\n", "\\n"))
+  end
+
+  defp excerpt(_none), do: ""
+
+  defp last_bytes(text, max) when byte_size(text) <= max, do: text
+
+  defp last_bytes(text, max),
+    do: text |> binary_part(byte_size(text), -max) |> from_character()
+
+  # The cut may fall inside a character: what is left of it goes.
+  defp from_character(<<0b10::2, _::6, rest::binary>>), do: from_character(rest)
+  defp from_character(text), do: text
 
   # --- state around a step -----------------------------------------------------------
 

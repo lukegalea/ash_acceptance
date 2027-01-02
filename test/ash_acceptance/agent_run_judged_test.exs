@@ -9,6 +9,7 @@ defmodule AshAcceptance.AgentRunJudgedTest do
 
   alias AshAcceptance.{AgentRun, Bands, Judge}
   alias AshAcceptance.AgentRun.{Atoms, Judged}
+  alias AshAcceptance.Cascade.Prompts
   alias AshAcceptance.Test.StubJudge
 
   @criterion %{
@@ -54,6 +55,43 @@ defmodule AshAcceptance.AgentRunJudgedTest do
     assert [cited] = entry["cited"]
     assert cited in Map.values(Map.new(Atoms.of(run()), fn {k, a} -> {k, a.id} end))
     assert [%{"band" => "review", "model_verdict" => "supports"}] = entry["judged"]
+  end
+
+  test "an agent run's evidence is judged with the agent system text, and every ask records it" do
+    # The first ask answers a placeholder, so there are two.
+    verdict = fn %{"shortlist" => [first | _]} = request ->
+      reason = if request["rules"], do: "the answer explains the change", else: "placeholder"
+      %{verdict: "supports", reason: reason, cited_ids: [first.id]}
+    end
+
+    judge = judge(verdicter: [pid: self(), verdict: verdict])
+    assert {:ok, %{"judged" => [judged]}} = Judged.verdict(judge, @criterion, [run()])
+
+    agent = Prompts.verdict_system(:agent)
+    assert_received {:verdict_request, %{"system" => ^agent} = first}
+    assert_received {:verdict_request, %{"system" => ^agent, "rules" => [_ | _]}}
+    refute Map.has_key?(first, "rules")
+
+    assert [%{"system" => "agent"}, %{"system" => "agent"}] = judged["asks"]
+    assert_received {:ledger, %{"answer_kind" => "verdict", "asks" => asks}}
+    assert asks == judged["asks"]
+  end
+
+  test "an ask whose answer cannot be read records its system text too" do
+    verdict = fn %{"shortlist" => [first | _]} = request ->
+      if request["rules"],
+        do: %{
+          verdict: "supports",
+          reason: "the answer explains the change",
+          cited_ids: [first.id]
+        },
+        else: %{verdict: "maybe", reason: "", cited_ids: []}
+    end
+
+    assert {:ok, %{"judged" => [%{"asks" => asks}]}} =
+             Judged.verdict(judge(verdicter: [verdict: verdict]), @criterion, [run()])
+
+    assert [%{"malformed" => ["unparsable"], "system" => "agent"}, %{"system" => "agent"}] = asks
   end
 
   test "a certified band admits supports as met, with the cited atom" do

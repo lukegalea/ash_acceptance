@@ -24,7 +24,8 @@ defmodule AshAcceptance.Ledger do
       one the verdicter answered (`nil` when it gave none);
     * a verdict only: `attempts` (how many times the verdicter was asked) and
       `asks`, every ask in order: `%{"verdict", "cited_ids", "reason",
-      "malformed"}` (`malformed` its kinds, `[]` when well-formed; an
+      "malformed", "system"}` (`malformed` its kinds, `[]` when well-formed;
+      `system` the system text it was sent, `"journey"` or `"agent"`; an
       unparsable ask has a nil `verdict` and an `error`). `value`, `reason`
       and `cited_ids` are what the asks settled to (`AshAcceptance.Cascade`),
       so a first ask's `contradicts` stays visible after a later answer.

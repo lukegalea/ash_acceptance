@@ -746,6 +746,7 @@ defmodule AshAcceptance.Cascade do
       "run_ids" => atoms |> Enum.map(& &1.run) |> Enum.uniq() |> Enum.sort(),
       "tree" => ctx[:tree]
     }
+    |> put_present("instrument", identity["instrument"])
   end
 
   # A ledger's own code (`:enospc`) says what to fix. Anything else may hold the entry.

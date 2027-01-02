@@ -319,7 +319,10 @@ defmodule AshAcceptance.AgentRunJudgedTest do
           {fn -> [text] end, "answered a list"},
           {fn -> {:error, text} end, "answered a tuple"},
           {fn -> {:error, {:timeout, {:no, text}}} end, "its detail is a tuple, not text"},
-          {fn -> {:error, {:unknown, %{text => 1}}} end, "unknown: its detail is a map, not text"}
+          {fn -> {:error, {:unknown, %{text => 1}}} end,
+           "unknown: its detail is a map, not text"},
+          {fn -> {:error, {:timeout, <<1::3>>}} end,
+           "its detail is bits that are not whole bytes, not text"}
         ] do
       assert {:error, %Judge.Stop{stage: :decider, detail: detail}} =
                Judge.call(judge(), :decider, fun)
@@ -327,6 +330,42 @@ defmodule AshAcceptance.AgentRunJudgedTest do
       assert detail =~ type
       refute detail =~ "EVIDENCE"
     end
+  end
+
+  test "a stop a component builds itself is used as it is, except a field that is not a stop's" do
+    text = "EVIDENCE TEXT"
+    call = fn stop -> Judge.call(judge(), :decider, fn -> {:error, stop} end) end
+
+    for stop <- [Judge.Stop.new(:canary, :timeout, "late"), Judge.Stop.new(:decider, :raised)],
+        do: assert(call.(stop) == {:error, stop})
+
+    for {fields, stage, reason, says} <- [
+          {[stage: :decider, reason: :timeout, detail: {:no, text}], :decider, :timeout,
+           "its detail is a tuple, not text"},
+          {[stage: :canary, reason: :timeout, detail: [text]], :canary, :timeout,
+           "its detail is a list, not text"},
+          {[stage: text, reason: :timeout, detail: "late"], :decider, :timeout, "late"},
+          {[reason: :timeout, detail: "late"], :decider, :timeout, "late"},
+          {[stage: :decider, reason: {:no, text}], :decider, :bad_response,
+           "answered a stop whose reason is a tuple, not an atom"}
+        ] do
+      assert {:error, %Judge.Stop{stage: ^stage, reason: ^reason, detail: ^says} = stop} =
+               call.(struct!(Judge.Stop, fields))
+
+      assert Exception.message(stop) == "judge unavailable: #{stage} #{reason}: #{says}"
+    end
+  end
+
+  test "a stop's message names a field that is not text by its type" do
+    message = &Exception.message(struct!(Judge.Stop, &1))
+
+    assert message.(stage: :decider, reason: :timeout) == "judge unavailable: decider timeout"
+
+    assert message.(stage: :decider, reason: :timeout, detail: {:no, "EVIDENCE"}) ==
+             "judge unavailable: decider timeout: its detail is a tuple, not text"
+
+    assert message.(stage: {"EVIDENCE"}, reason: %{a: "EVIDENCE"}) ==
+             "judge unavailable: (a tuple) (a map)"
   end
 
   test "a process that exits is a stop that does not say with what" do

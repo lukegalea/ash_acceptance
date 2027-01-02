@@ -126,8 +126,14 @@ defmodule AshAcceptance.Judge do
                   {module, Keyword.take(opts, [:digest]) |> Map.new() |> Map.put(:config, conf)}
                 )}}
 
-            {:error, {reason, detail}} ->
+            {:error, {reason, detail}} when is_atom(reason) ->
               {:halt, {:error, stop(name, reason, detail)}}
+
+            {:error, %Stop{} = stop} ->
+              {:halt, {:error, own_stop(name, stop)}}
+
+            other ->
+              {:halt, {:error, Stop.new(name, :invalid_config, odd_configure(module, other))}}
           end
 
         nil ->
@@ -153,7 +159,36 @@ defmodule AshAcceptance.Judge do
     e ->
       {:error,
        {:invalid_config, "#{inspect(module)}.configure/1 raised #{inspect(e.__struct__)}"}}
+  catch
+    kind, value ->
+      {:error,
+       {:invalid_config, "#{inspect(module)}.configure/1 stopped: #{raised({kind, value})}"}}
   end
+
+  # The answer may hold the options, and so a key: it is named by its type.
+  defp odd_configure(module, {:error, error}),
+    do:
+      "#{inspect(module)}.configure/1 answered an error that is #{type(error)}, " <>
+        "not {reason, detail}, a named reason and text"
+
+  defp odd_configure(module, other),
+    do:
+      "#{inspect(module)}.configure/1 answered #{type(other)}, " <>
+        "not {:ok, config} or {:error, {reason, detail}}"
+
+  # A stop a component built itself: used as it is when its fields are what a stop's are.
+  defp own_stop(stage, %Stop{stage: own} = stop) when is_nil(own) or not is_atom(own),
+    do: own_stop(stage, %{stop | stage: stage})
+
+  defp own_stop(_stage, %Stop{reason: reason} = stop) when not is_atom(reason),
+    do:
+      Stop.new(
+        stop.stage,
+        :bad_response,
+        "answered a stop whose reason is #{type(reason)}, not an atom"
+      )
+
+  defp own_stop(_stage, %Stop{} = stop), do: stop(stop.stage, stop.reason, stop.detail)
 
   defp stop(stage, reason, detail) when not (is_binary(detail) or is_nil(detail)),
     do: stop(stage, reason, "its detail is #{type(detail)}, not text")
@@ -279,7 +314,7 @@ defmodule AshAcceptance.Judge do
         {:error, stop(stage, reason, detail)}
 
       {:ok, {:returned, {:error, %Stop{} = stop}}} ->
-        {:error, stop}
+        {:error, own_stop(stage, stop)}
 
       {:ok, {:returned, other}} ->
         {:error,
@@ -309,7 +344,8 @@ defmodule AshAcceptance.Judge do
   def type(value) when is_map(value), do: "a map"
   def type(value) when is_list(value), do: "a list"
   def type(value) when is_tuple(value), do: "a tuple"
-  def type(value) when is_bitstring(value), do: "text or bytes"
+  def type(value) when is_binary(value), do: "text or bytes"
+  def type(value) when is_bitstring(value), do: "bits that are not whole bytes"
   def type(value) when is_atom(value), do: "an atom"
   def type(value) when is_number(value), do: "a number"
   def type(_other), do: "another term"

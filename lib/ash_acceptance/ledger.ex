@@ -17,6 +17,9 @@ defmodule AshAcceptance.Ledger do
       SHA-256 of the atoms' digests, in order);
     * `model_version`, `model_digest`, `runtime_version`, `profile`
       (`"decision"` or `"generative"`), `prompt_version`;
+    * `instrument`: the one the identity of the component that answered names
+      (`"chat-completions"`). The entry has no such key when it names none, so a
+      reader must accept an entry with it and one without;
     * `band` (`"admitted"`, `"review"`, `"dropped"`, `"kept"`,
       `"insufficient"`), `band_table_version` (set only when a certified band
       table admitted it), `run_ids`, `tree`;

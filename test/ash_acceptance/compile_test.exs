@@ -132,6 +132,44 @@ defmodule AshAcceptance.CompileTest do
     assert Enum.all?(verdicts, &(&1["band"] == "review"))
   end
 
+  # Every key an entry has, as a host's reader lists them.
+  @entry_keys ~w(answer_kind atom_ids band band_table_version cited_ids confidence family
+                 locale model_digest model_version predicate_id probabilities profile
+                 prompt_version question_hash question_id question_version reason run_ids
+                 runtime_version state_digest subject_id subject_type tree value)
+
+  test "an entry names the instrument of the component that answered, and only then" do
+    {:ok, plain} = compile([revoke("fr")])
+    unnamed = drain_ledger()
+
+    for e <- unnamed do
+      extra = if e["answer_kind"] == "verdict", do: ~w(asks attempts), else: []
+      assert e |> Map.keys() |> Enum.sort() == Enum.sort(@entry_keys ++ extra)
+    end
+
+    named = [decider: [instrument: "logprobs"], verdicter: [instrument: "chat-completions"]]
+    {:ok, candidate} = compile([revoke("fr")], judge: judge(named))
+    entries = drain_ledger()
+
+    assert entries
+           |> Enum.map(&{&1["answer_kind"], &1["instrument"]})
+           |> Enum.uniq()
+           |> Enum.sort() ==
+             [{"decision", "logprobs"}, {"verdict", "chat-completions"}]
+
+    # The instrument is the only difference, in the ledger and in what was judged.
+    assert Enum.map(entries, &Map.delete(&1, "instrument")) == unnamed
+    assert candidate.criteria == plain.criteria
+
+    # One that names none beside one that does.
+    {:ok, _} = compile([revoke("fr")], judge: judge(verdicter: [instrument: "chat-completions"]))
+
+    assert Enum.all?(
+             drain_ledger(),
+             &(Map.has_key?(&1, "instrument") == (&1["answer_kind"] == "verdict"))
+           )
+  end
+
   test "a judged supports at 0.999 is still review with no band table" do
     j = judge(decider: [decide: fn _ -> {"supports", 0.999} end])
     {:ok, candidate} = compile([revoke("fr")], judge: j)
@@ -1107,6 +1145,36 @@ defmodule AshAcceptance.CompileTest do
                Judge.load(
                  StubJudge.config(embedder: [configure: {:zero_day_retention_not_confirmed, "x"}])
                )
+    end
+
+    test "a configure/1 that answers something else, throws or exits is a stop by its type" do
+      defmodule OddConfigure do
+        def configure(opts), do: opts[:answer].()
+      end
+
+      secret = "sk-SECRET"
+
+      for {answer, says} <- [
+            {fn -> {:error, :nope} end, "answered an error that is an atom, not"},
+            {fn -> {:error, secret} end, "answered an error that is text or bytes, not"},
+            {fn -> {:error, {secret, "x"}} end, "answered an error that is a tuple, not"},
+            {fn -> :error end, "answered an atom, not {:ok, config}"},
+            {fn -> %{key: secret} end, "answered a map, not {:ok, config}"},
+            {fn -> exit({:noproc, secret}) end, "stopped: exit of a tuple"},
+            {fn -> throw(secret) end, "stopped: throw of text or bytes"},
+            {fn -> raise secret end, "raised RuntimeError"},
+            {fn -> {:error, {:invalid_config, %{key: secret}}} end,
+             "its detail is a map, not text"},
+            {fn -> {:error, Stop.new(:x, :invalid_config, {:key, secret})} end,
+             "its detail is a tuple, not text"}
+          ],
+          component <- [:decider, :ledger] do
+        config = Keyword.put(StubJudge.config(), component, {OddConfigure, answer: answer})
+        assert {:error, %Stop{reason: :invalid_config} = stop} = Judge.load(config)
+        assert stop.stage in [component, :x]
+        assert stop.detail =~ says
+        refute Exception.message(stop) =~ "SECRET"
+      end
     end
   end
 

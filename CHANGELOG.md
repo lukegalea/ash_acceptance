@@ -20,7 +20,17 @@ First version.
   without a family or an instrument covers nothing else.
 - In `ChatCompletions`, `Vllm` and `Splash`, a failing request function is an error of that
   decision. A stopped judge's reason names the type of an unexpected value and does not quote
-  it. So for a ledger's error, unless its reason is an atom (`:enospc`), which is shown. An error whose detail is not text is a stop too; it raised.
+  it. A ledger's error is named the same way, unless its reason is an atom (`:enospc`), which is
+  shown. A component's error whose detail is not text is named by its type too: an atom, a number
+  or a charlist was shown as text before, and a tuple or a map raised. So is the detail of an
+  `AshAcceptance.Judge.Stop` the component built itself.
+- A component or ledger whose `configure/1` throws, exits, or answers something other than
+  `{:ok, config}` or `{:error, {reason, detail}}` stops the load with `invalid_config`, and the
+  reason names the answer's type; it raised, quoting the answer, which can hold a key.
+- A ledger entry names the `instrument` of the component that answered, when its identity names
+  one. An entry of a component that names none is unchanged, and has no such key; no candidate
+  changes. **A host that checks an entry's keys must accept `instrument`, and its absence, before
+  it takes this version with an adapter that names one** (`ChatCompletions`).
 - `ChatCompletions`, `Vllm` and `Splash` refuse a base URL without `http://` or `https://`.
 - A loaded judge's configuration is redacted when inspected.
 - The `extra` of `verdict_opts` may not name `model` or `messages`.

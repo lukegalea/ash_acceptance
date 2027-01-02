@@ -10,6 +10,8 @@ defmodule AshAcceptance.Judge.Stop do
     * `detail`: for a person; never a secret, a key or an endpoint's address.
   """
 
+  alias AshAcceptance.Judge
+
   defexception [:stage, :reason, :detail]
 
   @reasons [
@@ -41,5 +43,14 @@ defmodule AshAcceptance.Judge.Stop do
 
   @impl true
   def message(%__MODULE__{stage: stage, reason: reason, detail: detail}),
-    do: "judge unavailable: #{stage} #{reason}#{if detail, do: ": " <> detail, else: ""}"
+    do: "judge unavailable: #{name(stage)} #{name(reason)}#{detail(detail)}"
+
+  # A component may build its own stop: what does not belong in a field is named by its
+  # type, since it may hold evidence.
+  defp name(value) when is_atom(value), do: to_string(value)
+  defp name(value), do: "(#{Judge.type(value)})"
+
+  defp detail(nil), do: ""
+  defp detail(detail) when is_binary(detail), do: ": " <> detail
+  defp detail(detail), do: ": its detail is #{Judge.type(detail)}, not text"
 end

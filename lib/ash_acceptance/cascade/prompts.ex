@@ -39,6 +39,15 @@ defmodule AshAcceptance.Cascade.Prompts do
                     "when insufficient), and never cite an id that is not in the shortlist. " <>
                     @notes
 
+  @verdict_system_agent "You check acceptance evidence recorded by an agent run (its tool " <>
+                          "calls, checks, answer and changes). You get one criterion and a " <>
+                          "shortlist of evidence atoms, each with an id. Decide whether the " <>
+                          "shortlist supports the criterion, contradicts it, or is insufficient to " <>
+                          "decide. Write a short reason that refers to what the atoms show, cite " <>
+                          "only the ids of the atoms your verdict rests on (none when " <>
+                          "insufficient), and never cite an id that is not in the shortlist. " <>
+                          @notes
+
   @cite_rule "A supports or contradicts verdict must cite, in cited_ids, the id of every atom it rests on. " <>
                "If no atom supports or contradicts the criterion, answer insufficient with an empty cited_ids."
 
@@ -56,9 +65,15 @@ defmodule AshAcceptance.Cascade.Prompts do
   @spec options() :: [map()]
   def options, do: @options
 
-  @doc "The verdict system text."
-  @spec verdict_system() :: String.t()
-  def verdict_system, do: @verdict_system
+  @doc """
+  The verdict system text. It follows the evidence source: `:journey` (the
+  default) for journey runs, `:agent` for an agent run's atoms (`journey`
+  `"agent:<agent>"`).
+  """
+  @spec verdict_system(:journey | :agent) :: String.t()
+  def verdict_system(source \\ :journey)
+  def verdict_system(:agent), do: @verdict_system_agent
+  def verdict_system(_), do: @verdict_system
 
   @doc """
   The rules spelled out when a malformed verdict is asked again
@@ -111,15 +126,17 @@ defmodule AshAcceptance.Cascade.Prompts do
   The stage-4 request for `claim` over `shortlist` (`[%{id:, text:, image:}]`).
   `rules` (texts of `verdict_rules/0`) are what an ask again spells out after
   the shortlist, under `"rules"`; a first ask has none and no `"rules"` key.
+  `source` picks the system text (`:journey` by default, `:agent` for an
+  agent run's evidence).
   """
-  @spec verdict(String.t(), [map()], [String.t()]) :: map()
-  def verdict(claim, shortlist, rules \\ [])
+  @spec verdict(String.t(), [map()], [String.t()], :journey | :agent) :: map()
+  def verdict(claim, shortlist, rules \\ [], source \\ :journey)
 
-  def verdict(claim, shortlist, []),
-    do: %{"system" => @verdict_system, "criterion" => claim, "shortlist" => shortlist}
+  def verdict(claim, shortlist, [], source),
+    do: %{"system" => verdict_system(source), "criterion" => claim, "shortlist" => shortlist}
 
-  def verdict(claim, shortlist, rules),
-    do: Map.put(verdict(claim, shortlist, []), "rules", rules)
+  def verdict(claim, shortlist, rules, source),
+    do: Map.put(verdict(claim, shortlist, [], source), "rules", rules)
 
   @doc "The prompt versions."
   @spec versions() :: %{String.t() => String.t()}
@@ -129,6 +146,7 @@ defmodule AshAcceptance.Cascade.Prompts do
       "verdict" =>
         sha([
           @verdict_system,
+          @verdict_system_agent,
           @cite_rule,
           @shortlist_rule,
           @reason_rule,

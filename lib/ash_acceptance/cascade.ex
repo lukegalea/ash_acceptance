@@ -340,7 +340,7 @@ defmodule AshAcceptance.Cascade do
     ids = Enum.map(shortlist, & &1.id)
 
     with {:ok, items} <- shortlist_items(shortlist, ctx),
-         {:ok, asks} <- ask(judge, query.claim, items, ids, []) do
+         {:ok, asks} <- ask(judge, query.claim, items, ids, [], source(shortlist)) do
       settled = settle(asks, ids)
       decided = Map.new(decisions, fn {id, d} -> {id, d} end)
 
@@ -391,14 +391,19 @@ defmodule AshAcceptance.Cascade do
   defp put_present(map, _key, nil), do: map
   defp put_present(map, key, value), do: Map.put(map, key, value)
 
+  # The verdict system text follows the evidence source: an agent run's atoms are
+  # addressed `agent:<agent>` (AshAcceptance.Evidence.Atom), a journey's are not.
+  defp source([%{journey: "agent:" <> _} | _]), do: :agent
+  defp source(_atoms), do: :journey
+
   # Asks the verdicter, and asks a malformed answer again with the rules it broke
   # spelled out, up to the judge's `verdict_attempts` asks in all. `{:ok, asks}`:
   # every ask, in order (`%{"verdict", "cited_ids", "reason", "malformed"}`), the last
   # well-formed or the last allowed; or the stop of a call that failed, or of an
   # answer still unparsable at the last ask.
-  defp ask(judge, claim, items, ids, asks) do
+  defp ask(judge, claim, items, ids, asks, source) do
     {module, conf} = Judge.component(judge, :verdicter)
-    request = Prompts.verdict(claim, items, rules(asks))
+    request = Prompts.verdict(claim, items, rules(asks), source)
 
     answered =
       with {:ok, answer} <- Judge.call(judge, :verdicter, fn -> module.verdict(conf, request) end),
@@ -435,7 +440,7 @@ defmodule AshAcceptance.Cascade do
         {:error, stop}
 
       %{"malformed" => [_ | _]} when length(asks) < judge.verdict_attempts ->
-        ask(judge, claim, items, ids, asks)
+        ask(judge, claim, items, ids, asks, source)
 
       %{"malformed" => ["unparsable"]} ->
         {:error, Stop.new(:verdicter, :bad_response, "#{this["error"]} (#{length(asks)} asks)")}

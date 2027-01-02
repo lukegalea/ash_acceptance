@@ -22,6 +22,9 @@ defmodule AshAcceptance.AgentRun.Atoms do
   not record has no atoms. A snapshot is evidence for the state observations
   only: it is not shown to the prose judge (`AshAcceptance.Compile`), which
   is never asked about record-level state.
+
+  Bytes the run recorded that are not valid UTF-8 (a check's output, say) are
+  replaced with U+FFFD, so an atom always has a digest. Valid text is unchanged.
   """
 
   alias AshAcceptance.AgentRun
@@ -31,6 +34,8 @@ defmodule AshAcceptance.AgentRun.Atoms do
   @doc "The run's atoms by key."
   @spec of(AgentRun.t()) :: %{String.t() => EvAtom.t()}
   def of(%AgentRun{} = run) do
+    run = AgentRun.valid_text(run)
+
     [
       {"run", :agent, run_text(run), run_value(run)},
       run.answer != nil && {"answer", :answer, AgentRun.answer_text(run), run.answer}
@@ -53,7 +58,8 @@ defmodule AshAcceptance.AgentRun.Atoms do
 
   @doc "The id of the atom of `run` at `key`."
   @spec id(AgentRun.t(), String.t()) :: String.t()
-  def id(%AgentRun{} = run, key), do: EvAtom.id(address(run, key))
+  def id(%AgentRun{} = run, key),
+    do: run |> address(key) |> AgentRun.valid_text() |> EvAtom.id()
 
   @doc "The key of the `n`-th (from 1) item of a list field: `\"tool_call.3\"`."
   @spec key(String.t(), pos_integer()) :: String.t()

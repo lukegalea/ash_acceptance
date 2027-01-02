@@ -4,10 +4,15 @@
 
 First version.
 - A failed `probe`'s reason quotes the end of its output as one line between quotation marks,
-  labelled as untrusted program output, without control or format characters, as valid UTF-8, and
-  bounded at 1,600 bytes as well as 400 characters. The output is not redacted: it reaches the
+  labelled as untrusted program output, without control, format or blank characters, as valid
+  UTF-8, and bounded at 1,600 bytes as well as 400 characters. Double quotation marks in it, curly
+  and full-width ones too, are escaped. The output is not redacted: it reaches the
   criterion's reasons and the review packet. `"withhold_output" => true` on the observation keeps
   the output, and the text `output_includes` looks for, out of the reason; the verdict is the same.
+  A misspelling of it, or `withhold_output` on another kind, is a problem of the criterion.
+- Fixed: a recorded byte that is not valid UTF-8 (in a check's output, say) made
+  `AgentRun.Criterion.verdict/2` raise. It is now replaced with U+FFFD in the run and its atoms;
+  the digests of valid text are unchanged.
 - Each ask of a stage-4 verdict records `system`, the system text it was sent (`"journey"` or
   `"agent"`), in the result's `asks` and the ledger entry's.
 - Fixed: a `text` observation with `excludes` checked only that list, so a criterion was `met`

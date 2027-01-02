@@ -157,7 +157,8 @@
   print a secret or personal data. For a check whose content the agent must not
   see, put `"withhold_output" => true` on the `probe` observation: the verdict is
   the same and the reason says the output is withheld. It covers the reason only,
-  not the run's recorded `checks`, and it changes the criterion's hash.
+  not the run's recorded `checks`, and it changes the criterion's hash. Misspelt,
+  or on another kind, it is a problem of the criterion; other unknown keys are not.
 - When one committed test decides an agent-run criterion, observe it with
   `exunit` (`suite`, and `test` or `ac`), and record that test run's envelope as
   the `test` check's `results`. Write it to a new path for each run: a file left

@@ -59,8 +59,9 @@ defmodule AshAcceptance.AgentRun.Observe do
   The reason of a probe that did not hold quotes the end of what the probe
   printed, so an agent's repair turn says what went wrong: at most 400
   characters and 1,600 bytes of it, on one line (a newline is written `\\n`),
-  with control and format characters removed, between quotation marks and
-  labelled as untrusted program output.
+  with control, format and blank characters removed, between quotation marks and
+  labelled as untrusted program output. Double quotation marks inside it, curly
+  and full-width ones too, are escaped with a backslash.
 
   **It is not redacted.** What a probe prints is copied into the fact's reason
   and from there into the criterion's reasons, the review packet and whatever
@@ -72,8 +73,12 @@ defmodule AshAcceptance.AgentRun.Observe do
   the output is withheld. Use it for a check whose content the agent must not
   see. The partition is the same with it and without it. It covers the reason
   only: the run's `checks` and the check's atom still hold the output, as
-  evidence, and a judged criterion over the same run reads it. It is part of the criterion, so adding it changes the criterion's
-  hash.
+  evidence, and a judged criterion over the same run reads it. It is part of the
+  criterion, so adding it changes the criterion's hash.
+
+  A misspelling of it (`withold_output`), and `withhold_output` on any other
+  kind, is a problem of the criterion. Other keys the package does not know are
+  ignored: a host may keep its own on an observation.
 
   ## One ExUnit test
 
@@ -172,10 +177,31 @@ defmodule AshAcceptance.AgentRun.Observe do
           missing(type, o)
         ]
         |> Enum.filter(&is_binary/1)
+        |> Kernel.++(withholding(type, o))
     end
   end
 
   def problems(other), do: ["an observation must be a map (got #{inspect(other)})"]
+
+  # A criterion that means to withhold an output and does not is found here, not when the
+  # output is shown. Any other key the package does not know is the host's own.
+  defp withholding(type, o) do
+    for key <- o |> Map.keys() |> Enum.sort(),
+        problem = withholding_key(type, key),
+        do: problem
+  end
+
+  defp withholding_key("probe", "withhold_output"), do: nil
+
+  defp withholding_key(type, "withhold_output"),
+    do: "withhold_output is an option of probe, not of #{type}"
+
+  defp withholding_key(_type, key) do
+    letters = key |> String.downcase() |> String.replace(~r/[^a-z]/, "")
+
+    if String.jaro_distance(letters, "withholdoutput") >= 0.85,
+      do: "#{inspect(key)} is not an option: did you mean withhold_output?"
+  end
 
   defp missing("tool_called", o),
     do: (blank?(o["target"]) and empty?(o["any_of"])) && "tool_called needs a target or any_of"
@@ -294,6 +320,7 @@ defmodule AshAcceptance.AgentRun.Observe do
   @spec evaluate(String.t(), non_neg_integer(), map(), AgentRun.t()) :: Fact.t()
   def evaluate(criterion, n, observation, %AgentRun{} = run) do
     o = AgentRun.stringify(observation)
+    run = AgentRun.valid_text(run)
 
     {partition, reason, keys} =
       case problems(o) do
@@ -740,6 +767,13 @@ defmodule AshAcceptance.AgentRun.Observe do
   @excerpt_chars 400
   @excerpt_bytes 1_600
 
+  # Control and format characters but the newline, line and paragraph separators,
+  # variation selectors, and letters that are drawn as nothing.
+  @unseen ~r/[^\P{Cc}\n]|\p{Cf}|[\x{2028}\x{2029}\x{034F}\x{180B}-\x{180D}\x{180F}\x{FE00}-\x{FE0F}\x{E0100}-\x{E01EF}\x{115F}\x{1160}\x{2800}\x{3164}\x{FFA0}]/u
+
+  # Double quotation marks: straight, curly, primes written as quotes, full-width.
+  @quotes ~r/["\x{201C}-\x{201F}\x{301D}-\x{301F}\x{FF02}]/u
+
   # The end of `output` as one line of valid UTF-8. Bounded in bytes too: a character
   # may carry any number of combining marks.
   defp excerpt(output) when is_binary(output) do
@@ -748,7 +782,7 @@ defmodule AshAcceptance.AgentRun.Observe do
       |> String.replace_invalid()
       |> String.replace(~r/\r\n?/, "\n")
       |> String.replace("\t", " ")
-      |> String.replace(~r/[^\P{Cc}\n]|\p{Cf}|[\x{2028}\x{2029}]/u, "")
+      |> String.replace(@unseen, "")
       |> String.trim()
 
     tail = text |> last_bytes(@excerpt_bytes) |> String.slice(-@excerpt_chars..-1//1)
@@ -757,7 +791,7 @@ defmodule AshAcceptance.AgentRun.Observe do
     cut <>
       (tail
        |> String.replace("\\", "\\\\")
-       |> String.replace("\"", "\\\"")
+       |> String.replace(@quotes, "\\\\\\0")
        |> String.replace("\n", "\\n"))
   end
 

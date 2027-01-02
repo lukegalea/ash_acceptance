@@ -565,6 +565,148 @@ defmodule AshAcceptance.AgentRunTest do
       refute f.reason =~ "SECRET-CONTENT"
     end
 
+    test "quotation marks of every width are escaped, and what is drawn as nothing is dropped" do
+      reason =
+        probed("a\u201Cb\u201Dc\uFF02d\u301De\uFE0Ff\u{E0101}g\u3164h\uFFA0i\u2800j").reason
+
+      assert reason =~ ~S|"a\“b\”c\＂d\〝efghij" end of program output|
+      assert byte_size(probed(String.duplicate("\u201C", 5_000)).reason) < 2_000
+      assert probed("\u3164\uFE0F").reason == "probe health exited 1, expected 0"
+    end
+
+    test "a misspelt withhold_output is a problem of the criterion, and shows no output" do
+      for key <- ~w(withold_output withhold-output withholdOutput Withhold_Output withhold
+                    withheld_output withhold_ouput with_output) do
+        assert [problem] = Observe.problems(%{"type" => "probe", key => true})
+        assert problem =~ "did you mean withhold_output?"
+
+        f = probed("SECRET-CONTENT", %{key => true})
+        assert f.partition == :unknown
+        refute f.reason =~ "SECRET-CONTENT"
+      end
+
+      assert ["T-1/AC-1: observation 0: " <> _] =
+               Criterion.problems(%{
+                 "id" => "T-1/AC-1",
+                 "version" => 1,
+                 "wording" => "The hidden check passes.",
+                 "observe" => [%{"type" => "probe", "withold_output" => true}]
+               })
+    end
+
+    test "withhold_output on another kind is a problem" do
+      for o <- [
+            %{"type" => "test"},
+            %{"type" => "compile"},
+            %{"type" => "exunit", "suite" => "unit", "ac" => "X-1/AC-1"},
+            %{"type" => "within_budget"}
+          ] do
+        assert Observe.problems(o) == []
+        assert [problem] = Observe.problems(Map.put(o, "withhold_output", true))
+        assert problem == "withhold_output is an option of probe, not of #{o["type"]}"
+      end
+    end
+
+    test "a host's own keys on an observation are not problems" do
+      own = %{"command" => "mix test", "env" => ["A"], "sandbox" => %{"check" => "x"}}
+      assert Observe.problems(Map.put(own, "type", "probe")) == []
+      assert Observe.problems(%{"type" => "test", "env" => ["A"], "output" => "x"}) == []
+      assert Observe.problems(%{"type" => "footprint", "within" => ["lib/**"]}) == []
+    end
+
+    defp recorded(check, struct?) do
+      check = Map.merge(%{"id" => "c", "exit" => 1}, check)
+
+      # A struct built by hand has not been through `AgentRun.new/1`.
+      if struct?, do: %{run() | checks: [check]}, else: run(%{"checks" => [check]})
+    end
+
+    defp judge(observation, run) do
+      Criterion.verdict(
+        %{
+          "id" => "T-1/AC-1",
+          "version" => 1,
+          "wording" => "It holds.",
+          "observe" => [observation]
+        },
+        [run]
+      )
+    end
+
+    test "a failed probe whose output is not valid UTF-8 is not_met, shown or withheld" do
+      for output <- ["SECRET " <> <<0xFF>> <> " end", String.duplicate("x" <> <<0xFF>>, 50_000)],
+          withheld? <- [false, true],
+          struct? <- [false, true] do
+        run = recorded(%{"kind" => "probe", "output" => output}, struct?)
+        v = judge(%{"type" => "probe", "withhold_output" => withheld?}, run)
+
+        assert v["verdict"] == "not_met"
+        assert [reason] = v["reasons"]
+        assert String.valid?(reason) and byte_size(reason) < 2_000
+        assert reason =~ "(its output is withheld)" == withheld?
+        assert reason =~ "\uFFFD" == not withheld?
+        if withheld?, do: refute(reason =~ "SECRET")
+        assert map_size(v["evidence"]) == 1
+        assert Jason.encode!(v)
+        assert AgentRun.digest(run)
+      end
+    end
+
+    test "every kind that reads a check reads one whose output is not valid UTF-8" do
+      bad = "a" <> <<0xC3>>
+
+      results = [
+        %{"file" => "test/a_test.exs", "name" => "adds", "suite" => "unit", "status" => "failed"},
+        %{"file" => "test/a_test.exs", "name" => "reads " <> bad, "status" => "passed"}
+      ]
+
+      for struct? <- [false, true] do
+        for kind <- ~w(compile test) do
+          run = recorded(%{"kind" => kind, "output" => bad}, struct?)
+          assert judge(%{"type" => kind}, run)["verdict"] == "not_met"
+        end
+
+        run = recorded(%{"kind" => "test", "output" => bad, "results" => results}, struct?)
+        o = %{"type" => "exunit", "suite" => "unit", "test" => "test/a_test.exs::adds"}
+        v = judge(o, run)
+        assert v["verdict"] == "not_met"
+        assert map_size(v["evidence"]) == 1
+      end
+
+      answered = %{run() | answer: "billing " <> bad}
+      assert judge(%{"type" => "locator", "matches" => "billing"}, answered)["verdict"] == "met"
+    end
+
+    test "the digests of valid output are the ones they were" do
+      run =
+        AgentRun.new!(%{
+          "id" => "run-1",
+          "agent" => "triage",
+          "status" => "completed",
+          "answer" => "caf\u00e9 \u{1F600}",
+          "checks" => [
+            %{
+              "id" => "health",
+              "kind" => "probe",
+              "command" => "curl /health",
+              "exit" => 1,
+              "output" => "d\u00e9j\u00e0 \u201Cvu\u201D \e[31m\u0000 \uFFFD end"
+            }
+          ]
+        })
+
+      atoms = Atoms.of(run)
+
+      assert atoms["check.health"].digest ==
+               "c3ffba59dbad67327b9e5e6921327bcf5a244b94a792a401c0a0bb3975dd3959"
+
+      assert atoms["answer"].digest ==
+               "fcd2c762d3c5fc11ff510c203fd9dd7db798585ea22b21801c59b439c020ebeb"
+
+      assert AgentRun.digest(run) ==
+               "2d9b6e618f27a0c542289ea32bbca6fcfe6615312633d81ac6fac129496781fa"
+    end
+
     test "code: locator and footprint" do
       assert part(%{type: "locator", expected: "BILLING"}) == :in
       assert part(%{type: "locator", expected: ["billing", "kb-7"]}) == :in

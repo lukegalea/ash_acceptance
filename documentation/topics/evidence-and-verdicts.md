@@ -174,13 +174,15 @@ result names, is `unknown`.
 
 The reason of a `probe` that did not hold quotes the end of what the probe
 printed: at most 400 characters and 1,600 bytes, on one line, without control
-characters, labelled as untrusted program output. **Nothing is redacted.** The
+or blank characters, labelled as untrusted program output. **Nothing is redacted.** The
 excerpt is copied into the criterion's reasons, the review packet and whatever
 the host builds from them, so a probe must not print a secret or personal data.
 For a check whose content the agent must not see, put `"withhold_output" => true`
 on the observation: the reason then says that the output is withheld, and the
 verdict is the same. The run's `checks` and the check's atom still hold the
-output, as evidence.
+output, as evidence. A misspelling of the option, or the option on another kind,
+is a problem of the criterion, which is then `insufficient`. Bytes that are not
+valid UTF-8 are replaced with U+FFFD in the run and its atoms.
 
 ```elixir
 %{"type" => "probe", "check" => "hidden-check", "withhold_output" => true}

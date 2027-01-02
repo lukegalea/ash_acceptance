@@ -748,14 +748,23 @@ defmodule AshAcceptance.Cascade do
     }
   end
 
+  # A ledger's own code (`:enospc`) says what to fix. Anything else may hold the entry.
+  defp ledger_error(reason) when is_atom(reason), do: inspect(reason)
+  defp ledger_error(reason), do: Judge.type(reason)
+
   defp record(judge, entry) do
     {module, conf} = Judge.component(judge, :ledger)
 
     case Judge.call(judge, :ledger, fn ->
            case module.record(conf, entry) do
-             :ok -> {:ok, :recorded}
-             {:error, reason} -> {:error, {:record_failed, inspect(reason, limit: 3)}}
-             other -> {:error, {:record_failed, "answered #{inspect(other, limit: 3)}"}}
+             :ok ->
+               {:ok, :recorded}
+
+             {:error, reason} ->
+               {:error, {:record_failed, "answered an error: #{ledger_error(reason)}"}}
+
+             other ->
+               {:error, {:record_failed, "answered #{Judge.type(other)}, not :ok"}}
            end
          end) do
       {:ok, :recorded} ->

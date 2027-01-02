@@ -9,7 +9,8 @@ defmodule AshAcceptance.FileLedger do
   always records in this ledger), so the ledger travels with the candidate as
   a file: `ledger.jsonl` beside `candidate.json` in the run's output
   directory. A write that fails stops the compile
-  (`AshAcceptance.Judge.Stop`, stage `:ledger`): a model answer that is not
+  (`AshAcceptance.Judge.Stop`, stage `:ledger`), and the stop shows the file system's
+  code (`:enospc` for a full disk), never the path: a model answer that is not
   recorded is not used. A host that ingests the candidate reads the file back,
   checking every line against the candidate it stands behind.
 
@@ -52,6 +53,11 @@ defmodule AshAcceptance.FileLedger do
         {:error, reason}
     end
   rescue
-    e -> {:error, Exception.message(e)}
+    # How a failed write arrives: a full disk is found here, not when the file opens.
+    e in ErlangError ->
+      {:error, if(is_atom(e.original), do: e.original, else: Exception.message(e))}
+
+    e ->
+      {:error, Exception.message(e)}
   end
 end

@@ -19,7 +19,8 @@ First version.
   judge's model, and needs a judge that is `Judge.ready/1`, whatever the table names: a table
   without a family or an instrument covers nothing else.
 - In `ChatCompletions`, `Vllm` and `Splash`, a failing request function is an error of that
-  decision. A stopped judge's reason names the type of an unexpected value and does not quote it.
+  decision. A stopped judge's reason names the type of an unexpected value and does not quote
+  it. So for a ledger's error, unless its reason is an atom (`:enospc`), which is shown. An error whose detail is not text is a stop too; it raised.
 - `ChatCompletions`, `Vllm` and `Splash` refuse a base URL without `http://` or `https://`.
 - A loaded judge's configuration is redacted when inspected.
 - The `extra` of `verdict_opts` may not name `model` or `messages`.

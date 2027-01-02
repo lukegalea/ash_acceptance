@@ -54,6 +54,8 @@ A host's own adapter whose confidence is stated by the model should name an
 The base URL of `Splash`, `Vllm` and `ChatCompletions` must start with `http://` or
 `https://`. In all three a failing request function is an error of that decision: the
 judge stops, and the reason names the kind of failure, not what was sent or answered.
+This does not cover a process that a host's own `http` function links to itself: its
+crash still ends the caller, so start it unlinked.
 
 A host writes its own module for any behaviour these do not cover:
 `AshAcceptance.Judge.Embedder`, `Reranker`, `Decider`, `Verdicter`, plus
